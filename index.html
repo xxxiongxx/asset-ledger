@@ -548,6 +548,19 @@ function positionAt(h, date){
   }
   return {shares:Math.max(0,shares), cost:Math.max(0,cost)};
 }
+// 某产品在指定日期可用于赎回的份额（可排除正在编辑的那笔交易）
+function availableShares(h, date, excludeTid){
+  let shares=0;
+  (h.trades||[]).filter(t=>t.status==='confirmed' && (t.date||t.confirmDate)<=date)
+    .sort((a,b)=>(a.date||'').localeCompare(b.date||''))
+    .forEach(t=>{
+      if(excludeTid && t.tradeId===excludeTid) return;
+      const sh = Number(t.shares)||0;
+      if(!(sh>0)) return;
+      shares += (t.type==='buy' ? sh : -sh);
+    });
+  return Math.max(0, shares);
+}
 // 某产品在某日的当日盈亏（需要该产品有当日净值和前一交易日净值）
 function productDayPnl(h, date){
   const navMap = state.dailyNav[h.productId]||{};
@@ -1046,8 +1059,6 @@ function autoCalcShares(){
   var amt = parseFloat(document.getElementById('tAmount').value);
   var nav = parseFloat(document.getElementById('tNav').value);
   var shares = parseFloat(document.getElementById('tShares').value);
-  var type = document.getElementById('tType').value;
-  if(type!=='buy') return;
   if(amt>0 && nav>0 && !isFinite(shares)){
     document.getElementById('tShares').value = (amt/nav).toFixed(4);
   }
@@ -1062,6 +1073,22 @@ function addTrade(){
   const nav = parseFloat(document.getElementById('tNav').value);
   let shares = parseFloat(document.getElementById('tShares').value);
   if(!date||!amount){toast('填日期和金额');return;}
+  // 赎回：份额不得超过该日可用持仓，否则成本会被算成 0，后续年化全错
+  const selHb = document.getElementById('tHolding').value;
+  if(type==='redeem' && selHb!=='__new'){
+    const th = state.holdings.find(x=>x.id===selHb);
+    if(th){
+      let eff = shares;
+      if(!(eff>0) && nav>0) eff = amount/nav;   // 份额空则用 金额÷净值 反算
+      if(!(eff>0)){ toast('卖出需份额'); return; }
+      const avail = availableShares(th, date, editingTrade?editingTrade.tid:null);
+      if(eff > avail + 0.0001){
+        toast('赎回份额 '+fmt(eff,2)+' 超过该日可用持仓 '+fmt(avail,2)+'，已阻止保存');
+        return;
+      }
+      if(!(shares>0)) shares = eff;
+    }
+  }
   const isUpdate = !!editingTrade;
   let h;
   const sel = document.getElementById('tHolding').value;
