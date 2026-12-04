@@ -198,7 +198,7 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
       <div id="aTop"></div>
     </div>
     <div class="panel">
-      <h2>调仓清单 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAsOf"></span></h2>
+      <h2>调仓预案 <span style="font-size:12px;color:var(--text2);font-weight:400">预案 · 设定于 2026-12-02 · 非今日结论</span> <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAsOf"></span></h2>
       <div id="aTodo"></div>
     </div>
     <div class="panel">
@@ -319,15 +319,6 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
   <!-- 数据 -->
   <div id="view-data" class="hidden">
     <div class="panel">
-      <h2>组合配置 <button class="btn sm ghost" onclick="resetMeta()">恢复默认</button></h2>
-      <div id="cfgStat" style="font-size:12px;color:var(--text2);margin-bottom:10px"></div>
-      <div style="font-size:13px;font-weight:600;margin:6px 0">在持产品（目标权重 / 上限 / 额度 / 持有期）</div>
-      <div style="overflow-x:auto"><table class="data" id="aMeta"></table></div>
-      <div style="font-size:13px;font-weight:600;margin:18px 0 6px">候选产品（未持仓，可新增／删除）</div>
-      <div id="poolAdmin"></div>
-      <p style="font-size:12px;color:var(--text2);margin-top:10px">参数存在 Supabase 的 <code>ledger_meta</code> 表，换设备登录同一账号会自动同步；表不存在或未登录时退回本机存储。</p>
-    </div>
-    <div class="panel">
       <h2>备份与恢复</h2>
       <p style="font-size:12px;color:var(--text2);margin-bottom:10px">数据保存在浏览器本地（localStorage），请定期导出。</p>
       <button class="btn" onclick="exportData()">导出 JSON 备份</button>
@@ -352,6 +343,15 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
       <h2>产品管理（含已清仓、空记录）</h2>
       <div style="font-size:12px;color:var(--text2);margin-bottom:8px">这里列出全部产品，包括持仓为 0 和没有任何交易的空记录。删除会同时从云端删除。</div>
       <div id="productAdminList" style="max-height:380px;overflow-y:auto"></div>
+    </div>
+    <div class="panel">
+      <h2>组合配置 <button class="btn sm ghost" onclick="resetMeta()">恢复默认</button></h2>
+      <div id="cfgStat" style="font-size:12px;color:var(--text2);margin-bottom:10px"></div>
+      <div style="font-size:13px;font-weight:600;margin:6px 0">在持产品（目标权重 / 上限 / 额度 / 持有期）</div>
+      <div style="overflow-x:auto"><table class="data" id="aMeta"></table></div>
+      <div style="font-size:13px;font-weight:600;margin:18px 0 6px">候选产品（未持仓，可新增／删除）</div>
+      <div id="poolAdmin"></div>
+      <p style="font-size:12px;color:var(--text2);margin-top:10px">参数存在 Supabase 的 <code>ledger_meta</code> 表，换设备登录同一账号会自动同步；表不存在或未登录时退回本机存储。</p>
     </div>
     <div class="panel">
       <h2>产品登记编码（中国理财网查询用）</h2>
@@ -2208,19 +2208,23 @@ function renderAnalysis(){
     }
   }
 
+  // 调仓预案：只放「不会随时间过期的条件与动作」。金额/占比/收益率一律由上面的结论条与体检表实时给，
+  // 否则预案会与实时数据自相矛盾。每日是否动手的判断，走「导出 JSON + 固定会话日报检视」。
   const todos = [
-    ['稳富中短久期7天2A（26万，占28%）','分三批迁出：净值回到 1.0149 / 1.0155 / 1.0160 各走 1/3；到 2027-01-31 仍没等到就无条件走最后一批。'],
-    ['承接池：先查额度，再谈收益','惠农鸿运、稳富纯债30天已无份额可申购，不能当承接容器。可承接的只有「还有额度」的产品：稳富增强优嘉1月A（现 6 万，年化 2.20%、近3月 2.33%）、交银·稳享灵动慧利日申周赎3号（新渠道，成立以来 2.76%）、宁欣89号（刚进 2 天，暂不动）。'],
-    ['华夏稳鑫增利80天C + 华夏30天滚动C（约1万）','近1月年化 -7.09% / -4.24%，用公募短债做 7–14 天短打方向就不对，认亏清掉，别等回本。'],
-    ['匠心灵动14天9期（20.2万，占22%）','持有年化 1.82%、近1月 1.43%——不加仓，让它做稳定底仓但不再扩大。'],
-    ['排序口径','以后调仓只看「近3月 + 90日下跌日占比」两项，不看 7 日年化；先确认额度，再比收益。']
+    ['稳富中短久期7天2A — 分三批迁出','净值回到 1.0149 / 1.0155 / 1.0160 各走 1/3；到 2027-01-31 仍没等到，无条件清最后一批。当前市值与占比看上方结论条，本预案不写死数字。'],
+    ['承接池 — 先查额度，再谈收益','惠农鸿运、稳富纯债30天已无份额可申购，不可当承接容器。其余按「还有额度」筛：优嘉1月A、交银·稳享灵动慧利日申周赎3号、宁欣89号（刚进仓，暂不动）。额度状态见「承接池」折叠区逐只标注。'],
+    ['华夏稳鑫增利80天C + 华夏30天滚动C — 认亏清掉','用公募短债做 7–14 天短打，方向本身就不对；不设回本预期、不等反弹。亏损幅度见逐只体检，不在预案里固定。'],
+    ['匠心灵动14天9期 — 只守不扩','作稳定底仓：不加仓、不扩大占比。'],
+    ['排序口径 — 定死','只看「近3月年化 + 90日下跌日占比」两项，不看 7 日年化；先确认额度，再比收益。'],
+    ['净值自检 — 动手前先看这一步','最新净值日期不是今天、或点数比昨天少，先当数据没同步查（看标题旁「已载入 N 个点」和日报比对），别在脏数据上做调仓决策。']
   ];
   const elT = document.getElementById('aTodo');
   if(elT){
     elT.innerHTML = todos.map((t,i)=>'<div style="display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">'
       + '<div style="font-size:12px;color:var(--text2);min-width:16px">'+(i+1)+'</div>'
       + '<div><div style="font-size:13px;font-weight:600">'+t[0]+'</div>'
-      + '<div style="font-size:12px;color:var(--text2);margin-top:3px;line-height:1.6">'+t[1]+'</div></div></div>').join('');
+      + '<div style="font-size:12px;color:var(--text2);margin-top:3px;line-height:1.6">'+t[1]+'</div></div></div>').join('')
+      + '<div style="font-size:12px;color:var(--text2);padding-top:10px;line-height:1.6">以上是触发条件，不是今天的操作建议。今天该不该动手，以结论条、差额表、模拟器为准；逐日的判断走「导出 JSON + 会话日报检视」。</div>';
   }
 
   renderTargetBoard(rows, total);
