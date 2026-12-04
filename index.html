@@ -135,6 +135,7 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
   <nav id="nav">
     <button data-view="overview" class="active">概览</button>
     <button data-view="holdings">持仓</button>
+    <button data-view="analysis">分析</button>
     <button data-view="trades">交易</button>
     <button data-view="quick">快捷录入</button>
     <button data-view="data">数据</button>
@@ -188,6 +189,69 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
     <div class="panel">
       <h2>已清仓记录 <button class="btn sm" onclick="openHoldingForm()">+ 新增</button></h2>
       <div id="closedList"></div>
+    </div>
+  </div>
+
+  <!-- 分析 -->
+  <div id="view-analysis" class="hidden">
+    <div class="panel">
+      <div id="aTop"></div>
+    </div>
+    <div class="panel">
+      <h2>调仓清单 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAsOf"></span></h2>
+      <div id="aTodo"></div>
+    </div>
+    <div class="panel">
+      <h2>目标配置 vs 实际 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aTargetSum"></span></h2>
+      <div id="aTargetBar"></div>
+      <div style="overflow-x:auto;margin-top:10px"><table class="data" id="aTarget"></table></div>
+      <p style="font-size:12px;color:var(--text2);margin-top:10px">差额 = 目标权重 × 总市值 − 当前市值。红段为超配（该减），蓝段为低配（该补）。目标在「数据 → 组合配置」里维护。</p>
+    </div>
+    <div class="panel">
+      <h2>调仓模拟器
+        <button class="btn sm ghost" onclick="simAutoFill()">按目标权重自动填</button>
+        <button class="btn sm ghost" onclick="simClear()">清空</button></h2>
+      <div id="simResult"></div>
+      <div style="font-size:13px;font-weight:600;margin:14px 0 6px">① 卖出
+        <span style="font-weight:400;font-size:12px;color:var(--text2)">空档天数</span>
+        <input id="simGap" type="number" min="0" step="1" value="3" style="width:56px;font-size:12px;padding:2px 4px;border:1px solid var(--border);border-radius:5px" onchange="setSimGap(this.value)"></div>
+      <div style="overflow-x:auto"><table class="data" id="simSellTable"></table></div>
+      <div style="font-size:13px;font-weight:600;margin:14px 0 6px">② 买入 / 承接
+        <span style="font-weight:400;font-size:12px;color:var(--text2)">「剩余额度」填你实际能买到的上限，留空视为不限</span></div>
+      <div style="overflow-x:auto"><table class="data" id="simBuyTable"></table></div>
+      <p style="font-size:12px;color:var(--text2);margin-top:10px">年化按「近3月年化」估算，未投出去的现金按 1.08% 计。波动是各只 90 日波动的加权平均，<b>忽略相关性</b>，只能做相对比较，不能当组合真实波动看。空档成本 = 卖出金额 × 当前年化 × 空档天数 ÷ 365。</p>
+    </div>
+    <div class="panel">
+      <h2>逐只体检 <button class="btn sm ghost" onclick="renderAnalysis()">刷新</button></h2>
+      <div style="overflow-x:auto"><table class="data" id="aTable"></table></div>
+      <p style="font-size:12px;color:var(--text2);margin-top:10px">产品名后的「市值」= 90 个净值点出现过回撤，估值方法已被净值证实；「待核」= 一天没跌，可能是存款打底、混合估值或摊余成本，需查说明书「估值方法」章节。鼠标悬停看已查证依据。</p>
+    </div>
+    <div class="panel">
+      <h2>收益归因 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAttrAsOf"></span></h2>
+      <div id="aAttrSum"></div>
+      <div style="overflow-x:auto;margin-top:10px"><table class="data" id="aAttr"></table></div>
+      <div id="aAttrClosed" style="font-size:12px;color:var(--text2);margin-top:10px"></div>
+      <p style="font-size:12px;color:var(--text2);margin-top:10px">产品自身年化 = 该产品净值序列全区间（首个净值日 → 最新）的简单年化，代表「这只产品本身赚多少」，与你何时买入无关。择时差 = 你的实际持有年化 − 产品自身年化。选品贡献 = 权重 × 产品自身年化，择时贡献 = 权重 × 择时差，两者相加 = 你的实际年化。</p>
+    </div>
+    <div class="panel">
+      <details>
+        <summary style="cursor:pointer;font-size:14px;font-weight:600;padding:4px 0">承接池 <span style="font-weight:400;font-size:12px;color:var(--text2)" id="aPoolCnt"></span></summary>
+        <div id="aPool" style="margin-top:10px"></div>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">只列「可申购 / 额度紧张」。承接只能从这一栏里选，已停售的进不了池——否则方案写得再好也落不了地。</p>
+      </details>
+    </div>
+    <div class="panel">
+      <details>
+        <summary style="cursor:pointer;font-size:14px;font-weight:600;padding:4px 0">可赎回日历 <span style="font-weight:400;font-size:12px;color:var(--text2)" id="aCalCnt"></span></summary>
+        <div id="aCal" style="margin-top:10px"></div>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">到期日 = 买入确认日 + 最短持有期（自然日），仅作提醒，实际以渠道确认的开放日为准。</p>
+      </details>
+    </div>
+    <div class="panel">
+      <details>
+        <summary style="cursor:pointer;font-size:14px;font-weight:600;padding:4px 0">自动预警 <span style="font-weight:400;font-size:12px;color:var(--text2)" id="aAlertCnt"></span></summary>
+        <div id="aAlerts" style="margin-top:10px"></div>
+      </details>
     </div>
   </div>
 
@@ -254,6 +318,15 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
 
   <!-- 数据 -->
   <div id="view-data" class="hidden">
+    <div class="panel">
+      <h2>组合配置 <button class="btn sm ghost" onclick="resetMeta()">恢复默认</button></h2>
+      <div id="cfgStat" style="font-size:12px;color:var(--text2);margin-bottom:10px"></div>
+      <div style="font-size:13px;font-weight:600;margin:6px 0">在持产品（目标权重 / 上限 / 额度 / 持有期）</div>
+      <div style="overflow-x:auto"><table class="data" id="aMeta"></table></div>
+      <div style="font-size:13px;font-weight:600;margin:18px 0 6px">候选产品（未持仓，可新增／删除）</div>
+      <div id="poolAdmin"></div>
+      <p style="font-size:12px;color:var(--text2);margin-top:10px">参数存在 Supabase 的 <code>ledger_meta</code> 表，换设备登录同一账号会自动同步；表不存在或未登录时退回本机存储。</p>
+    </div>
     <div class="panel">
       <h2>备份与恢复</h2>
       <p style="font-size:12px;color:var(--text2);margin-bottom:10px">数据保存在浏览器本地（localStorage），请定期导出。</p>
@@ -350,6 +423,21 @@ function loadState(){
   try{ const s = localStorage.getItem(STORE_KEY); if(s) return JSON.parse(s); }catch(e){}
   return JSON.parse(JSON.stringify(INITIAL));
 }
+// 分页拉全表：PostgREST 默认单次最多返回 1000 行，必须翻页，否则净值会被静默截断
+async function fetchAllRows(table, select, onUnauthorized){
+  const limit = 1000;
+  const acc = [];
+  for(let off=0; off<200000; off+=limit){
+    const res = await fetch(SUPABASE_URL + "/rest/v1/" + table + "?" + select + "&limit=" + limit + "&offset=" + off, {headers: SB_AUTH_HEADERS()});
+    if(res.status === 401){ if(onUnauthorized) onUnauthorized(); throw new Error(table + ' 401'); }
+    if(!res.ok) throw new Error(table + ' HTTP ' + res.status);
+    const rows = await res.json();
+    if(!Array.isArray(rows)) break;
+    for(let i=0;i<rows.length;i++) acc.push(rows[i]);
+    if(rows.length < limit) break;
+  }
+  return acc;
+}
 function save(){
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
   syncToSupabase();
@@ -357,26 +445,14 @@ function save(){
 // 从Supabase加载数据（云端为唯一真相：完全替换本地，云端为空则本地也清空）
 async function loadFromSupabase(){
   try {
-    const hRes = await fetch(SUPABASE_URL + "/rest/v1/holdings?select=*", {headers: SB_AUTH_HEADERS()});
-    if(hRes.status === 401){
+    const onAuth = () => {
       localStorage.removeItem('sb_token');
       accessToken = '';
       document.getElementById('loginPage').style.display = '';
       document.getElementById('mainApp').style.display = 'none';
-      return;
-    }
-    if(!hRes.ok) throw new Error('holdings HTTP '+hRes.status);
-    const hData = await hRes.json();
-    const nRes = await fetch(SUPABASE_URL + "/rest/v1/daily_nav?select=*", {headers: SB_AUTH_HEADERS()});
-    if(nRes.status === 401){
-      localStorage.removeItem('sb_token');
-      accessToken = '';
-      document.getElementById('loginPage').style.display = '';
-      document.getElementById('mainApp').style.display = 'none';
-      return;
-    }
-    if(!nRes.ok) throw new Error('daily_nav HTTP '+nRes.status);
-    const nData = await nRes.json();
+    };
+    const hData = await fetchAllRows('holdings', 'select=*', onAuth);
+    const nData = await fetchAllRows('daily_nav', 'select=*', onAuth);
 
     // 两次请求都成功后才动本地数据，避免半途失败把本地清空
     if(Array.isArray(hData)){
@@ -395,6 +471,7 @@ async function loadFromSupabase(){
       state.dailyNav = fresh;
     }
     sbReady = true;
+    await loadMeta();
     localStorage.setItem(STORE_KEY, JSON.stringify(state));
     renderAll();
   } catch(e) { console.warn('Supabase加载失败，用本地数据', e); toast('云端拉取失败，暂用本地数据'); }
@@ -402,13 +479,16 @@ async function loadFromSupabase(){
 // 同步到Supabase
 function syncToSupabase(){
   if(!sbReady) return;
-  let pending = 0, done = 0;
-  const checkDone = () => { if(++done === pending){} };
-  const checkFail = () => { if(++done === pending){ toast('同步失败，检查网络'); } };
+  let pending = 0, done = 0, failed = 0;
+  const checkDone = (r) => {
+    if(r && r.ok === false){ failed++; }
+    if(++done === pending && failed) toast('有 '+failed+' 条没写进云端（登录可能过期），刷新后这些会消失，请重新登录再改');
+  };
+  const checkFail = () => { failed++; if(++done === pending){ toast('同步失败，检查网络'); } };
   // 同步holdings
   state.holdings.forEach(h => {
     pending++;
-    fetch(SUPABASE_URL + "/rest/v1/holdings", {
+    fetch(SUPABASE_URL + "/rest/v1/holdings?on_conflict=id", {
       method: "POST", headers: {...SB_AUTH_HEADERS(), "Prefer": "resolution=merge-duplicates"},
       body: JSON.stringify({
         id: h.id, product_id: h.productId, product_name: h.productName,
@@ -422,7 +502,7 @@ function syncToSupabase(){
     Object.keys(state.dailyNav[pid]).forEach(date => {
       const nav = state.dailyNav[pid][date];
       pending++;
-      fetch(SUPABASE_URL + "/rest/v1/daily_nav", {
+      fetch(SUPABASE_URL + "/rest/v1/daily_nav?on_conflict=product_id,nav_date", {
         method: "POST", headers: {...SB_AUTH_HEADERS(), "Prefer": "resolution=merge-duplicates"},
         body: JSON.stringify({product_id: pid, nav_date: date, nav: nav})
       }).then(checkDone).catch(checkFail);
@@ -621,12 +701,13 @@ function currentHoldings(){
 // ===== 渲染 =====
 function showView(name){
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active', b.dataset.view===name));
-  ['overview','holdings','trades','quick','data'].forEach(v=>document.getElementById('view-'+v).classList.toggle('hidden', v!==name));
+  ['overview','holdings','analysis','trades','quick','data'].forEach(v=>document.getElementById('view-'+v).classList.toggle('hidden', v!==name));
   if(name==='overview') renderOverview();
   if(name==='holdings') renderHoldings();
+  if(name==='analysis') renderAnalysis();
   if(name==='trades') renderTrades();
   if(name==='quick') renderQuick();
-  if(name==='data'){ initNavDel(); renderRegCodeList(); renderProductAdmin(); }
+  if(name==='data'){ initNavDel(); renderRegCodeList(); renderProductAdmin(); renderConfig(); }
 }
 function fmt(n,d=2){ if(n==null||isNaN(n)) return '-'; return Number(n).toLocaleString('zh-CN',{minimumFractionDigits:d,maximumFractionDigits:d}); }
 function cls(n){ return n>=0?'up':'down'; }
@@ -1318,10 +1399,841 @@ document.getElementById('importFile').addEventListener('change', function(e){
   r.readAsText(f);
 });
 
+// ===== 分析模块（新增）=====
+function aDnum(s){ return Date.parse(s+'T00:00:00Z')/86400000; }
+function aPct(v){ if(v==null||isNaN(v)) return '-'; return (v>=0?'+':'')+Number(v).toFixed(2)+'%'; }
+function aColor(v){ return (v==null||isNaN(v)) ? 'var(--text2)' : (v>=0?'var(--up)':'var(--down)'); }
+function aPeriodAnnual(pid, days){
+  const nm = state.dailyNav[pid]||{};
+  const ds = Object.keys(nm).sort();
+  if(ds.length<2) return null;
+  const last = ds[ds.length-1];
+  const base = ds.filter(d=>aDnum(d) <= aDnum(last)-days).pop();
+  if(!base || !nm[base]) return null;
+  const span = aDnum(last) - aDnum(base);
+  if(span < 1) return null;
+  return (nm[last]/nm[base]-1)/span*365*100;
+}
+function aDrawdown(pid, pts){
+  const nm = state.dailyNav[pid]||{};
+  const ds = Object.keys(nm).sort().slice(-pts);
+  const out = {n:ds.length, decl:0, ratio:0, vol:0, mdd:0};
+  if(ds.length<2) return out;
+  const rets = [];
+  let peak = -1e9;
+  for(let i=0;i<ds.length;i++){
+    const v = nm[ds[i]];
+    if(i>0){
+      const r = v/nm[ds[i-1]]-1;
+      rets.push(r);
+      if(r<0) out.decl++;
+    }
+    if(v>peak) peak = v;
+    const d = v/peak-1;
+    if(d<out.mdd) out.mdd = d;
+  }
+  const mean = rets.reduce((a,b)=>a+b,0)/rets.length;
+  const sd = Math.sqrt(rets.reduce((a,b)=>a+(b-mean)*(b-mean),0)/rets.length);
+  out.ratio = out.decl/rets.length;
+  out.vol = sd*Math.sqrt(252)*100;
+  out.mdd = out.mdd*100;
+  return out;
+}
+function aType(dd){
+  if(dd.n<10) return '数据不足';
+  if(dd.ratio<=0.005) return '不回撤型';
+  if(dd.ratio<=0.06) return '近乎不回撤';
+  return '市值法';
+}
+// 估值方法的核验备注（已查证的写在这里，鼠标悬停可看依据）
+const VALUATION_NOTES = {
+  '5814': '同系列「惠农·鸿运最短持有7天1号」2026年三季报穿透后：现金及银行存款 79.88%、拆放同业及买入返售 8.34%、债券 11.78%。零回撤来自存款打底，不是摊余成本法。',
+  '6604': '中银理财季报披露现金及银行存款 100%（填报存疑），但净值有回撤，实为市值法。'
+};
+function aLabel(dd){
+  if(dd.n<10) return '数据不足';
+  if(dd.ratio>0.06) return '已证实·市值法';
+  if(dd.ratio>0.005) return '已核实·市值法（低波）';
+  return '待核实·零回撤';
+}
+// ===== A 组：目标权重 / 额度 / 候选池（云端同步） =====
+const QUOTA_LABEL = {open:'可申购', tight:'额度紧张', closed:'已停售', unknown:'未确认'};
+const POOL_DEFAULT = [
+  {pid:'ext_jiaoyin3', name:'交银·稳享灵动慧利日申周赎3号', agency:'交银理财', category:'理财',
+   quota:'open', holdDays:7, target:23.3, cap:25, rate1:2.32, rate3:2.60}
+];
+const META_SEED = {
+  '6604': {target:0, cap:25, quota:'open'},
+  '7107': {target:22, cap:25, quota:'open'},
+  '818': {target:12, cap:20, quota:'open'},
+  '5814': {target:15.3, cap:20, quota:'closed'},
+  '5820': {target:23, cap:25, quota:'open'},
+  '1796118301973': {target:4.3, cap:10, quota:'open'},
+  '8042': {target:0, cap:5, quota:'closed'},
+  '1793677059690': {target:0, cap:5, quota:'open'},
+  '080': {target:0, cap:5, quota:'open'},
+  '1793344491561': {target:0, cap:2, quota:'open'},
+  '1793344546669': {target:0, cap:2, quota:'open'}
+};
+let metaReady = false;
+
+function ensureMeta(){
+  if(!state.productMeta) state.productMeta = {};
+  if(!Array.isArray(state.pool)) state.pool = JSON.parse(JSON.stringify(POOL_DEFAULT));
+  if(!state.metaUpdatedAt) state.metaUpdatedAt = '';
+}
+function poolOf(pid){ return (state.pool||[]).find(x=>x.pid===pid) || null; }
+function nameOfPid(pid){
+  const h = state.holdings.find(x=>x.productId===pid);
+  if(h) return h.productName;
+  const p = poolOf(pid);
+  return p ? p.name : pid;
+}
+function guessHoldDays(name){
+  const n = name||'';
+  if(/80天/.test(n)) return 80;
+  if(/30天/.test(n)) return 30;
+  if(/14天/.test(n)) return 14;
+  if(/7天/.test(n)) return 7;
+  if(/1月|一个月/.test(n)) return 30;
+  if(/日开/.test(n)) return 0;
+  return 0;
+}
+function metaOf(pid){
+  ensureMeta();
+  const p = poolOf(pid);
+  if(p) return {target:p.target||0, cap:p.cap!=null?p.cap:25, quota:p.quota||'unknown', holdDays:p.holdDays||0};
+  const seed = META_SEED[pid] || {};
+  const base = {
+    target: seed.target!=null ? seed.target : 0,
+    cap: seed.cap!=null ? seed.cap : 10,
+    quota: seed.quota || 'unknown',
+    holdDays: seed.holdDays!=null ? seed.holdDays : guessHoldDays(nameOfPid(pid))
+  };
+  return Object.assign(base, state.productMeta[pid] || {});
+}
+function setMeta(pid, key, val){
+  ensureMeta();
+  const p = poolOf(pid);
+  if(p){ p[key] = val; }
+  else { const next = metaOf(pid); next[key] = val; state.productMeta[pid] = next; }
+  saveMeta(); renderConfig(); renderAnalysis();
+}
+function addPoolItem(){
+  ensureMeta();
+  const nameEl = document.getElementById('pName');
+  const name = nameEl ? (nameEl.value||'').trim() : '';
+  if(!name){ toast('请先填产品名称'); return; }
+  const num = (id, dft) => { const el=document.getElementById(id); const v = el ? parseFloat(el.value) : NaN; return isNaN(v) ? dft : v; };
+  state.pool.push({
+    pid: 'ext_' + Date.now(),
+    name: name,
+    agency: (document.getElementById('pAgency')||{}).value || '',
+    category: (document.getElementById('pCate')||{}).value || '理财',
+    quota: (document.getElementById('pQuota')||{}).value || 'open',
+    holdDays: num('pHold', 0),
+    target: num('pTarget', 0),
+    cap: num('pCap', 25),
+    rate1: num('pRate1', 0),
+    rate3: num('pRate3', 0)
+  });
+  if(state.pool.length > 5) toast('候选已超过 5 只，建议只留正在考虑的');
+  else toast('已加入候选池');
+  saveMeta(); renderConfig(); renderAnalysis();
+}
+function delPoolItem(pid){
+  if(!confirm('删除该候选产品？')) return;
+  state.pool = (state.pool||[]).filter(x=>x.pid!==pid);
+  saveMeta(); renderConfig(); renderAnalysis();
+}
+function resetMeta(){
+  if(!confirm('恢复默认配置（在持参数 + 候选池）？')) return;
+  state.productMeta = {};
+  state.pool = JSON.parse(JSON.stringify(POOL_DEFAULT));
+  saveMeta(); renderConfig(); renderAnalysis();
+  toast('已恢复默认');
+}
+function renderCfgStat(){
+  const el = document.getElementById('cfgStat');
+  if(!el) return;
+  const at = state.metaUpdatedAt ? new Date(state.metaUpdatedAt).toLocaleString('zh-CN') : '未保存';
+  el.innerHTML = (metaReady
+      ? '<span style="color:var(--down)">已同步 Supabase</span>'
+      : '<span style="color:var(--up)">参数表未就绪（未建表或未登录），改动只存本机</span>')
+    + ' · 最后更新 ' + at;
+}
+function saveMeta(){
+  ensureMeta();
+  state.metaUpdatedAt = new Date().toISOString();
+  try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
+  renderCfgStat();
+  if(!metaReady) return;
+  fetch(SUPABASE_URL + "/rest/v1/ledger_meta?on_conflict=user_id", {
+    method: "POST",
+    headers: Object.assign({}, SB_AUTH_HEADERS(), {Prefer: "resolution=merge-duplicates,return=minimal"}),
+    body: JSON.stringify({data: {productMeta: state.productMeta||{}, pool: state.pool||[]}, updated_at: state.metaUpdatedAt})
+  }).catch(()=>{ toast('参数同步失败，稍后自动重试'); });
+}
+async function loadMeta(){
+  ensureMeta();
+  try{
+    const r = await fetch(SUPABASE_URL + "/rest/v1/ledger_meta?select=data,updated_at", {headers: SB_AUTH_HEADERS()});
+    if(!r.ok) throw new Error('ledger_meta HTTP '+r.status);
+    const rows = await r.json();
+    metaReady = true;
+    if(Array.isArray(rows) && rows.length){
+      const cloudAt = (rows[0].updated_at||'').replace(/\+00:00$/, 'Z');
+      if(!state.metaUpdatedAt || (cloudAt && cloudAt >= state.metaUpdatedAt)){
+        const d = rows[0].data || {};
+        if(d.productMeta) state.productMeta = d.productMeta;
+        if(Array.isArray(d.pool)) state.pool = d.pool;
+        state.metaUpdatedAt = cloudAt;
+        try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
+      } else { saveMeta(); }
+    } else { saveMeta(); }
+  }catch(e){ metaReady = false; console.warn('参数表未就绪，改用本机参数', e); }
+  renderCfgStat();
+}
+function aAddDays(dateStr, n){
+  const d = new Date(dateStr+'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate()+(n||0));
+  return d.toISOString().slice(0,10);
+}
+
+function targetRows(held){
+  ensureMeta();
+  const total = held.reduce((s,r)=>s+r.amount,0);
+  const list = held.map(r=>{
+    const m = metaOf(r.productId);
+    const rate = r.a3!=null ? r.a3 : (r.annual!=null ? r.annual : null);
+    const act = total>0 ? r.amount/total*100 : 0;
+    return {pid:r.productId, name:r.productName, amount:r.amount, act:act, target:m.target, cap:m.cap,
+      quota:m.quota, gap:m.target-act, gapY:(m.target-act)/100*total, rate:rate};
+  });
+  (state.pool||[]).forEach(p=>{
+    if(list.some(x=>x.pid===p.pid)) return;
+    if(!(p.target>0)) return;
+    list.push({pid:p.pid, name:p.name, amount:0, act:0, target:p.target, cap:p.cap||25, quota:p.quota,
+      gap:p.target, gapY:p.target/100*total, rate:p.rate3});
+  });
+  return {rows: list.sort((a,b)=>b.act-a.act || b.target-a.target), total: total};
+}
+
+function renderTopLine(rows, total, wAnn){
+  const el = document.getElementById('aTop');
+  if(!el) return;
+  const tr = targetRows(rows).rows;
+  let tAnn = 0, sumT = 0;
+  tr.forEach(x=>{ if(x.target>0){ tAnn += x.target/100*(x.rate!=null?x.rate:0); sumT += x.target; } });
+  const gain = (tAnn - wAnn)/100*total;
+  const cost = rows.reduce((s,r)=>s+(r.cost||0),0);
+  const pnl = total - cost;
+  const cut = tr.filter(x=>x.gap < -1).sort((a,b)=>a.gap-b.gap)[0];
+  const adds = tr.filter(x=>x.gap > 1).sort((a,b)=>b.gap-a.gap).slice(0,2);
+  const mvShare = total>0 ? rows.filter(r=>r.vtype==='市值法'||r.vtype==='近乎不回撤').reduce((s,r)=>s+r.amount,0)/total*100 : 0;
+  const top = rows[0];
+  el.innerHTML = ''
+    + '<div style="font-size:15px;line-height:1.8">成本加权年化 <b>'+aPct(wAnn)+'</b> → 目标 <b>'+aPct(tAnn)+'</b>'
+    + '<span style="font-size:12px;color:var(--text2)">（按近3月年化估算 · 目标合计 '+sumT.toFixed(1)+'%）</span>'
+    + '　<span style="color:'+(gain>0?'var(--down)':'var(--up)')+'">一年多 '+(gain>0?'+':'')+'¥'+fmt(gain,0)+'</span></div>'
+    + (cut ? '<div style="font-size:13px;margin-top:8px">最该动的：<b>'+cut.name+'</b> 减 ¥'+fmt(Math.abs(cut.gapY),0)
+        + (adds.length ? '；可接 '+adds.map(a=>a.name+' +¥'+fmt(a.gapY,0)).join(' / ') : '')+'</div>' : '')
+    + '<div style="font-size:12px;color:var(--text2);margin-top:6px">市值 ¥'+fmt(total,0)+' · 浮盈 '+sign(pnl)+fmt(pnl)
+    + ' · 波动资产 '+mvShare.toFixed(0)+'% · 最大单只 '+(top? top.w.toFixed(1)+'%（'+top.productName+'）':'-')+'</div>';
+}
+
+function renderTargetBoard(rows, total){
+  const el = document.getElementById('aTarget');
+  const bar = document.getElementById('aTargetBar');
+  if(!el) return;
+  const tr = targetRows(rows).rows;
+  const sumT = tr.reduce((s,x)=>s+x.target,0);
+  const sumEl = document.getElementById('aTargetSum');
+  if(sumEl){
+    const diff = sumT-100;
+    sumEl.textContent = '目标合计 '+sumT.toFixed(1)+'%'+(Math.abs(diff)>0.5 ? '（差 '+diff.toFixed(1)+'%）' : '（已平衡）');
+    sumEl.style.color = Math.abs(diff)>0.5 ? 'var(--up)' : 'var(--text2)';
+  }
+  if(bar){
+    const actSum = tr.reduce((s,x)=>s+x.act,0);
+    let segs = '';
+    tr.forEach(x=>{
+      if(x.act<=0) return;
+      const color = x.gap<-0.5 ? 'var(--up)' : x.gap>0.5 ? 'var(--primary)' : '#b9bfca';
+      segs += '<div title="'+x.name+' '+x.act.toFixed(1)+'%" style="width:'+(x.act/Math.max(actSum,1)*100).toFixed(2)+'%;background:'+color+';height:14px"></div>';
+    });
+    bar.innerHTML = '<div style="display:flex;border-radius:7px;overflow:hidden;background:#f1f3f7">'+segs+'</div>'
+      + '<div style="font-size:12px;color:var(--text2);margin-top:6px"><span style="color:var(--up)">■ 超配（该减）</span>　<span style="color:var(--primary)">■ 低配（该补）</span>　<span style="color:#8a9099">■ 持平</span></div>';
+  }
+  let html = '<thead><tr><th>产品</th><th>实际</th><th>目标</th><th>差额</th><th>备注</th></tr></thead><tbody>';
+  tr.forEach(x=>{
+    const note = Math.abs(x.gap)<0.5 ? '一致'
+      : ((x.gap>0 ? '该补 ¥'+fmt(x.gapY,0) : '该减 ¥'+fmt(Math.abs(x.gapY),0)) + (x.act>x.cap+0.05 ? ' · 超上限' : ''));
+    html += '<tr>'
+      + '<td>'+x.name+(x.amount<=0 ? ' <span style="font-size:11px;color:var(--text2)">未持仓</span>' : '')+'</td>'
+      + '<td style="text-align:right">'+x.act.toFixed(1)+'%</td>'
+      + '<td style="text-align:right">'+x.target.toFixed(1)+'%</td>'
+      + '<td style="text-align:right;color:'+(x.gap>0.5?'var(--primary)':x.gap<-0.5?'var(--up)':'var(--text2)')+'">'+(x.gap>0?'+':'')+x.gap.toFixed(1)+'pp</td>'
+      + '<td style="font-size:12px;color:var(--text2)">'+note+'</td></tr>';
+  });
+  el.innerHTML = html + '</tbody>';
+}
+
+function renderQuotaPool(){
+  const el = document.getElementById('aPool');
+  if(!el) return;
+  const hs = currentHoldings();
+  const items = hs.map(h=>{
+    const m = metaOf(h.productId);
+    const dd = aDrawdown(h.productId, 90);
+    return {pid:h.productId, name:h.productName, quota:m.quota, amount:h.amount, holdDays:m.holdDays,
+      a1:aPeriodAnnual(h.productId,30), a3:aPeriodAnnual(h.productId,90), dd:dd, annual:h.annual};
+  });
+  ensureMeta();
+  (state.pool||[]).forEach(p=>{
+    if(items.some(x=>x.pid===p.pid)) return;
+    if(p.quota!=='open' && p.quota!=='tight') return;
+    items.push({pid:p.pid, name:p.name, quota:p.quota, amount:0, holdDays:p.holdDays||0,
+      a1:null, a3:null, dd:{n:0,decl:0,ratio:0,vol:0,mdd:0}, annual:null,
+      ext:{rate1:(p.rate1||0)+'%（手填）', rate3:(p.rate3||0)+'%（手填）', score:(p.rate3||0)}});
+  });
+  const score = x => x.a3!=null ? x.a3 : (x.ext ? x.ext.score : -99);
+  const avail = items.filter(x=>x.quota==='open'||x.quota==='tight').sort((a,b)=>score(b)-score(a));
+  const closed = items.filter(x=>x.quota==='closed');
+  let html = '<div style="overflow-x:auto"><table class="data"><thead><tr><th>产品</th><th>状态</th><th>近3月年化</th><th>近1月年化</th><th>90日下跌日</th><th>持有期</th><th>承接10万/年约</th></tr></thead><tbody>';
+  avail.forEach(x=>{
+    const a3 = x.ext ? x.ext.rate3 : aPct(x.a3);
+    const a1 = x.ext ? x.ext.rate1 : aPct(x.a1);
+    const ddTxt = x.ext ? '—' : (x.dd.n>1 ? (x.dd.decl+'/'+x.dd.n) : '-');
+    const rate = x.ext ? x.ext.score : (x.a3!=null ? x.a3 : x.annual);
+    html += '<tr>'
+      + '<td>'+x.name+'<div style="font-size:11px;color:var(--text2)">'+(x.amount>0 ? '已持 ¥'+fmt(x.amount,0) : '未持仓')+'</div></td>'
+      + '<td style="color:'+(x.quota==='open'?'var(--primary)':'var(--up)')+'">'+QUOTA_LABEL[x.quota]+'</td>'
+      + '<td style="text-align:right">'+a3+'</td>'
+      + '<td style="text-align:right">'+a1+'</td>'
+      + '<td style="text-align:right">'+ddTxt+'</td>'
+      + '<td style="text-align:right">'+(x.holdDays>0? x.holdDays+'天':'不限')+'</td>'
+      + '<td style="text-align:right">'+(rate!=null? '¥'+fmt(100000*rate/100,0) : '-')+'</td></tr>';
+  });
+  html += '</tbody></table></div>';
+  if(closed.length){
+    html += '<div style="font-size:12px;color:var(--text2);margin-top:8px">不进池（已停售）：'
+      + closed.map(x=>x.name+(x.amount>0 ? '（¥'+fmt(x.amount,0)+'）' : '')).join('、') + '</div>';
+  }
+  const cnt = document.getElementById('aPoolCnt');
+  if(cnt) cnt.textContent = '可申购 '+avail.length+' 只'+(closed.length? ' · 停售 '+closed.length+' 只':'');
+  el.innerHTML = html;
+}
+
+function renderRedeemCalendar(){
+  const el = document.getElementById('aCal');
+  if(!el) return;
+  const today = new Date().toISOString().slice(0,10);
+  const hs = currentHoldings();
+  const items = [];
+  hs.forEach(h=>{
+    const m = metaOf(h.productId);
+    (h.trades||[]).filter(t=>t.type==='buy' && t.status==='confirmed' && (t.shares||0)>0).forEach(t=>{
+      const d0 = t.confirmDate || t.date;
+      if(!d0) return;
+      items.push({pid:h.productId, name:h.productName, buy:d0, due:aAddDays(d0, m.holdDays||0), amount:t.amount||0});
+    });
+  });
+  const past = items.filter(x=>x.due<=today);
+  const future = items.filter(x=>x.due>today).sort((a,b)=>a.due.localeCompare(b.due));
+  let html = '';
+  if(past.length){
+    const byPid = {};
+    past.forEach(x=>{
+      if(!byPid[x.pid]) byPid[x.pid] = {name:x.name, amount:0, buy:x.buy, due:x.due, n:0};
+      byPid[x.pid].amount += x.amount; byPid[x.pid].n++;
+      if(x.due > byPid[x.pid].due) byPid[x.pid].due = x.due;
+    });
+    const heldAmt = {};
+    hs.forEach(h=>{ heldAmt[h.productId] = h.amount; });
+    html += '<div style="margin-bottom:12px">'
+      + '<div style="font-size:13px;font-weight:600;margin-bottom:6px">已过持有期 · 随时可赎 <span style="font-weight:400;font-size:12px;color:var(--text2)">'+Object.keys(byPid).length+' 只</span></div>';
+    Object.keys(byPid).forEach(pid=>{
+      const x = byPid[pid];
+      html += '<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border);gap:8px">'
+        + '<span>'+x.name+'</span>'
+        + '<span style="font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--down)">可赎 · 市值 ¥'+fmt(heldAmt[pid]||x.amount,0)+'</span>'
+        + '</div>';
+    });
+    html += '</div>';
+  }
+  const months = {};
+  future.forEach(x=>{
+    const k = x.due.slice(0,7);
+    if(!months[k]) months[k] = [];
+    months[k].push(x);
+  });
+  Object.keys(months).sort().forEach(k=>{
+    const list = months[k];
+    const sum = list.reduce((s,x)=>s+x.amount,0);
+    html += '<div style="margin-bottom:10px">'
+      + '<div style="font-size:13px;font-weight:600;margin-bottom:6px">'+k.replace('-',' 年 ')+' 月'
+      + ' <span style="font-weight:400;font-size:12px;color:var(--text2)">'+list.length+' 笔 · ¥'+fmt(sum,0)+'</span></div>';
+    list.forEach(x=>{
+      const daysLeft = Math.round((new Date(x.due+'T00:00:00Z') - new Date(today+'T00:00:00Z'))/86400000);
+      const tag = daysLeft<=7 ? '<span style="color:var(--up)">还有 '+daysLeft+' 天</span>' : '<span style="color:var(--text2)">还有 '+daysLeft+' 天</span>';
+      html += '<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border);gap:8px">'
+        + '<span>'+x.name+' <span style="color:var(--text2)">买入 '+x.buy+'</span></span>'
+        + '<span style="font-variant-numeric:tabular-nums;white-space:nowrap">'+tag+' · 到期 '+x.due+' · ¥'+fmt(x.amount,0)+'</span>'
+        + '</div>';
+    });
+    html += '</div>';
+  });
+  const cnt = document.getElementById('aCalCnt');
+  if(cnt) cnt.textContent = '未来 30 天内 '+future.filter(x=>aDnum(x.due)-aDnum(today)<=30).length+' 笔 · 共 '+future.length+' 笔待到期';
+  el.innerHTML = html || '<div style="font-size:13px;color:var(--text2)">暂无可赎回记录。</div>';
+}
+
+function renderMetaEditor(){
+  const tb = document.getElementById('aMeta');
+  if(!tb) return;
+  let html = '<thead><tr><th>产品</th><th>持有期(天)</th><th>额度</th><th>目标%</th><th>上限%</th></tr></thead><tbody>';
+  const rowFor = (pid, name, amount, isExtra) => {
+    const m = metaOf(pid);
+    const opts = ['open','tight','closed','unknown'].map(k=>'<option value="'+k+'"'+(m.quota===k?' selected':'')+'>'+QUOTA_LABEL[k]+'</option>').join('');
+    return '<tr'+(isExtra?' style="background:#fafbfc"':'')+'>'
+      + '<td style="min-width:120px">'+name+'<div style="font-size:11px;color:var(--text2)">'+(isExtra?'未持仓（外部候选）':'¥'+fmt(amount,0))+'</div></td>'
+      + '<td><input type="number" min="0" step="1" value="'+m.holdDays+'" style="width:58px" onchange="setMeta(\''+pid+'\',\'holdDays\',Math.max(0,parseInt(this.value)||0))"></td>'
+      + '<td><select style="font-size:12px" onchange="setMeta(\''+pid+'\',\'quota\',this.value)">'+opts+'</select></td>'
+      + '<td><input type="number" min="0" max="100" step="0.1" value="'+m.target+'" style="width:66px" onchange="setMeta(\''+pid+'\',\'target\',Math.max(0,parseFloat(this.value)||0))"></td>'
+      + '<td><input type="number" min="0" max="100" step="1" value="'+m.cap+'" style="width:58px" onchange="setMeta(\''+pid+'\',\'cap\',Math.max(0,parseFloat(this.value)||0))"></td>'
+      + '</tr>';
+  };
+  currentHoldings().forEach(h=>{ html += rowFor(h.productId, h.productName, h.amount, false); });
+  tb.innerHTML = html + '</tbody>';
+}
+
+function renderPoolAdmin(){
+  const el = document.getElementById('poolAdmin');
+  if(!el) return;
+  ensureMeta();
+  const rows = state.pool || [];
+  const optsOf = (cur) => ['open','tight','closed','unknown'].map(k=>'<option value="'+k+'"'+(cur===k?' selected':'')+'>'+QUOTA_LABEL[k]+'</option>').join('');
+  let html = '';
+  if(rows.length){
+    html += '<div style="overflow-x:auto"><table class="data"><thead><tr><th>产品</th><th>机构</th><th>额度</th><th>持有期(天)</th><th>目标%</th><th>上限%</th><th>近1月%</th><th>近3月%</th><th></th></tr></thead><tbody>';
+    rows.forEach(p=>{
+      const pid = p.pid;
+      html += '<tr>'
+        + '<td style="min-width:130px">'+p.name+'<div style="font-size:11px;color:var(--text2)">'+(p.category||'')+'</div></td>'
+        + '<td style="font-size:12px;color:var(--text2)">'+(p.agency||'-')+'</td>'
+        + '<td><select style="font-size:12px" onchange="setMeta(\''+pid+'\',\'quota\',this.value)">'+optsOf(p.quota)+'</select></td>'
+        + '<td><input type="number" min="0" step="1" value="'+(p.holdDays||0)+'" style="width:56px" onchange="setMeta(\''+pid+'\',\'holdDays\',Math.max(0,parseInt(this.value)||0))"></td>'
+        + '<td><input type="number" min="0" max="100" step="0.1" value="'+(p.target||0)+'" style="width:62px" onchange="setMeta(\''+pid+'\',\'target\',Math.max(0,parseFloat(this.value)||0))"></td>'
+        + '<td><input type="number" min="0" max="100" step="1" value="'+(p.cap||25)+'" style="width:56px" onchange="setMeta(\''+pid+'\',\'cap\',Math.max(0,parseFloat(this.value)||0))"></td>'
+        + '<td><input type="number" step="0.01" value="'+(p.rate1||0)+'" style="width:62px" onchange="setMeta(\''+pid+'\',\'rate1\',parseFloat(this.value)||0)"></td>'
+        + '<td><input type="number" step="0.01" value="'+(p.rate3||0)+'" style="width:62px" onchange="setMeta(\''+pid+'\',\'rate3\',parseFloat(this.value)||0)"></td>'
+        + '<td><button class="btn sm ghost" onclick="delPoolItem(\''+pid+'\')">删除</button></td>'
+        + '</tr>';
+    });
+    html += '</tbody></table></div>';
+  } else {
+    html += '<div style="font-size:12px;color:var(--text2)">候选池为空。</div>';
+  }
+  html += '<div style="margin-top:12px;padding:10px;background:#fafbfc;border-radius:8px">'
+    + '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">新增候选（没买、只想先记着的产品）。收益率需手填，不会自动更新——真要盯收益，还是把它录成持仓走净值。</div>'
+    + '<div class="form-row" style="flex-wrap:wrap;gap:6px">'
+    + '<input id="pName" placeholder="产品名称" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;width:190px">'
+    + '<input id="pAgency" placeholder="机构" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;width:100px">'
+    + '<input id="pCate" placeholder="类别" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;width:80px">'
+    + '<select id="pQuota" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px">'+optsOf('open')+'</select>'
+    + '<input id="pHold" type="number" placeholder="持有期" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;width:70px">'
+    + '<input id="pTarget" type="number" step="0.1" placeholder="目标%" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;width:70px">'
+    + '<input id="pCap" type="number" placeholder="上限%" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;width:66px">'
+    + '<input id="pRate1" type="number" step="0.01" placeholder="近1月%" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;width:76px">'
+    + '<input id="pRate3" type="number" step="0.01" placeholder="近3月%" style="font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;width:76px">'
+    + '<button class="btn sm" onclick="addPoolItem()">+ 加入候选池</button>'
+    + '</div></div>';
+  el.innerHTML = html;
+}
+
+function renderConfig(){
+  renderMetaEditor();
+  renderPoolAdmin();
+  renderCfgStat();
+}
+
+// ===== 调仓模拟器（F4） =====
+let simSell = {}, simBuy = {}, simQuota = {};
+const CASH_RATE = 1.08;
+let simGapDays = 3;
+
+function navVol(pid){
+  const nm = state.dailyNav[pid] || {};
+  const ds = Object.keys(nm).sort().slice(-90);
+  if(ds.length < 10) return null;
+  const rets = [];
+  for(let i=1;i<ds.length;i++) rets.push(nm[ds[i]]/nm[ds[i-1]] - 1);
+  const mean = rets.reduce((a,b)=>a+b,0)/rets.length;
+  const varr = rets.reduce((a,b)=>a+(b-mean)*(b-mean),0)/Math.max(1, rets.length-1);
+  return Math.sqrt(varr)*Math.sqrt(252)*100;
+}
+function simRate(pid, hs){
+  const r = aPeriodAnnual(pid, 90);
+  if(r!=null) return r;
+  const h = hs.find(x=>x.productId===pid);
+  if(h && h.annual!=null) return h.annual;
+  const p = poolOf(pid);
+  return p && p.rate3!=null ? p.rate3 : 0;
+}
+function setSim(kind, pid, val){
+  const num = Math.max(0, parseFloat(val)||0);
+  if(kind==='sell') simSell[pid] = num;
+  else if(kind==='buy') simBuy[pid] = num;
+  else simQuota[pid] = num>0 ? num : null;
+  renderSim();
+}
+function simClear(){ simSell = {}; simBuy = {}; simQuota = {}; renderSim(); }
+function setSimGap(v){ simGapDays = Math.max(0, parseInt(v)||0); renderSim(); }
+function simAutoFill(){
+  ensureMeta();
+  const hh = currentHoldings();
+  const tr = targetRows(hh).rows;
+  simSell = {}; simBuy = {};
+  tr.forEach(x=>{ if(x.gap < -1 && x.amount>0) simSell[x.pid] = Math.round(Math.min(x.amount, -x.gapY)*100)/100; });
+  let budget = Object.keys(simSell).reduce((s,pid)=>s+simSell[pid],0);
+  const needs = tr.filter(x=>x.gap>1)
+    .map(x=>({pid:x.pid, need:x.gapY, rate:(x.rate!=null?x.rate:-99), cap:x.cap}))
+    .sort((a,b)=>b.rate-a.rate);
+  needs.forEach(n=>{
+    const quotaCap = simQuota[n.pid]!=null ? simQuota[n.pid] : Infinity;
+    const amt = Math.max(0, Math.min(n.need, budget, quotaCap));
+    if(amt > 1){ simBuy[n.pid] = Math.round(amt*100)/100; budget -= amt; }
+  });
+  renderSim();
+}
+function simCompute(hs){
+  ensureMeta();
+  const total0 = hs.reduce((s,h)=>s+h.amount,0);
+  const amt0 = {};
+  hs.forEach(h=>{ amt0[h.productId] = h.amount; });
+  (state.pool||[]).forEach(p=>{ if(amt0[p.pid]==null) amt0[p.pid] = 0; });
+
+  const sell = {}, buy = {};
+  let sellSum = 0, buySum = 0;
+  Object.keys(simSell).forEach(pid=>{
+    const v = Math.min(simSell[pid]||0, amt0[pid]||0);
+    if(v > 0.01){ sell[pid] = v; sellSum += v; }
+  });
+  Object.keys(simBuy).forEach(pid=>{
+    const v = simBuy[pid]||0;
+    if(v > 0.01){ buy[pid] = v; buySum += v; }
+  });
+  const after = Object.assign({}, amt0);
+  Object.keys(sell).forEach(pid=>{ after[pid] = (after[pid]||0) - sell[pid]; });
+  Object.keys(buy).forEach(pid=>{ after[pid] = (after[pid]||0) + buy[pid]; });
+
+  const beforeAnn = total0>0 ? hs.reduce((s,h)=>s+h.amount*simRate(h.productId, hs),0)/total0 : 0;
+  const beforeVol = total0>0 ? hs.reduce((s,h)=>s+h.amount*(navVol(h.productId)||0),0)/total0 : 0;
+
+  let num = 0, denom = 0, volNum = 0;
+  Object.keys(after).forEach(pid=>{
+    const a = Math.max(0, after[pid]);
+    if(a <= 0.01) return;
+    num += a*simRate(pid, hs);
+    volNum += a*(navVol(pid)||0);
+    denom += a;
+  });
+  const cash = Math.max(0, sellSum - buySum);
+  const totalAfter = denom + cash;
+  const afterAnn = totalAfter>0 ? (num + cash*CASH_RATE)/totalAfter : 0;
+  const afterVol = totalAfter>0 ? volNum/totalAfter : 0;
+  const dAnn = afterAnn - beforeAnn;
+  const gainYear = dAnn/100*total0;
+  const gapCost = sellSum*(beforeAnn/100)*(simGapDays/365);
+
+  let maxPid = null, maxAmt = 0;
+  Object.keys(after).forEach(pid=>{ if(after[pid] > maxAmt){ maxAmt = after[pid]; maxPid = pid; } });
+  const maxW = total0>0 ? maxAmt/total0*100 : 0;
+
+  const warns = [];
+  if(buySum > sellSum + 0.01) warns.push(['warn','买入超过卖出','买 ¥'+fmt(buySum,0)+' > 卖 ¥'+fmt(sellSum,0)+'，差额 ¥'+fmt(buySum-sellSum,0)+' 要额外掏钱或动用别的仓位。']);
+  Object.keys(buy).forEach(pid=>{
+    const cap = simQuota[pid];
+    if(cap!=null && buy[pid] > cap+0.01) warns.push(['warn','超过剩余额度', nameOfPid(pid)+' 计划买 ¥'+fmt(buy[pid],0)+'，但额度只有 ¥'+fmt(cap,0)+'。']);
+  });
+  Object.keys(after).forEach(pid=>{
+    if(after[pid] <= 0.01) return;
+    const m = metaOf(pid);
+    if(m.cap && after[pid]/total0*100 > m.cap + 0.05) warns.push(['warn','超单只上限', nameOfPid(pid)+' 买后占 '+(after[pid]/total0*100).toFixed(1)+'%，超过上限 '+m.cap+'%。']);
+  });
+  if(cash > total0*0.02) warns.push(['info','有现金未投', '卖出后有 ¥'+fmt(cash,0)+' 没找到承接，按 1.08% 计息，会拖低年化。']);
+  return {total0, amt0, sell, buy, after, sellSum, buySum, cash, beforeAnn, afterAnn, beforeVol, afterVol,
+    dAnn, gainYear, gapCost, maxPid, maxW, warns, totalAfter};
+}
+function renderSim(){
+  const rEl = document.getElementById('simResult');
+  const sTb = document.getElementById('simSellTable');
+  const bTb = document.getElementById('simBuyTable');
+  if(!rEl || !sTb || !bTb) return;
+  const hs = currentHoldings();
+  const c = simCompute(hs);
+  const color = c.dAnn>0.02 ? 'var(--down)' : c.dAnn<-0.02 ? 'var(--up)' : 'var(--text2)';
+  rEl.innerHTML = ''
+    + '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:baseline">'
+    + '<div><div style="font-size:12px;color:var(--text2)">调仓后年化（前瞻）</div>'
+    + '<div style="font-size:22px;font-weight:600;color:'+color+'">'+aPct(c.afterAnn)+'</div></div>'
+    + '<div><div style="font-size:12px;color:var(--text2)">变化</div><div style="font-size:15px;color:'+color+'">'
+    + (c.dAnn>0?'+':'')+c.dAnn.toFixed(2)+'pp · 一年 '+(c.gainYear>0?'+':'')+'¥'+fmt(c.gainYear,0)+'</div></div>'
+    + '<div><div style="font-size:12px;color:var(--text2)">空档成本</div><div style="font-size:15px">−¥'+fmt(c.gapCost,0)+'</div></div>'
+    + '<div><div style="font-size:12px;color:var(--text2)">净增益（一年）</div><div style="font-size:15px;font-weight:600;color:'+color+'">'
+    + (c.gainYear-c.gapCost>0?'+':'')+'¥'+fmt(c.gainYear-c.gapCost,0)+'</div></div>'
+    + '</div>'
+    + '<div style="font-size:12px;color:var(--text2);margin-top:8px">当前前瞻年化 '+aPct(c.beforeAnn)
+    + ' · 卖 ¥'+fmt(c.sellSum,0)+' · 买 ¥'+fmt(c.buySum,0)
+    + (c.cash>1?' · 留存现金 ¥'+fmt(c.cash,0):'')
+    + ' · 最大单只 '+(c.maxPid? (c.maxW.toFixed(1)+'%（'+nameOfPid(c.maxPid)+'）') : '-')
+    + ' · 波动近似 '+c.beforeVol.toFixed(2)+'% → '+c.afterVol.toFixed(2)+'%</div>'
+    + (c.warns.length ? '<div style="margin-top:8px">'+c.warns.map(w=>{
+        const cc = w[0]==='warn' ? 'var(--up)' : 'var(--primary)';
+        return '<div style="border-left:3px solid '+cc+';padding:6px 10px;background:#fafbfc;border-radius:6px;margin-bottom:6px;font-size:12px">'
+          + '<b>'+w[1]+'</b>：'+w[2]+'</div>';
+      }).join('')+'</div>' : '');
+
+  let sHtml = '<thead><tr><th>产品</th><th>现持有</th><th>持有期</th><th>本次卖出</th></tr></thead><tbody>';
+  hs.forEach(h=>{
+    const m = metaOf(h.productId);
+    sHtml += '<tr>'
+      + '<td>'+h.productName+'</td>'
+      + '<td style="text-align:right">'+fmt(h.amount,0)+'</td>'
+      + '<td style="text-align:right">'+(m.holdDays>0? m.holdDays+'天':'不限')+'</td>'
+      + '<td><input type="number" min="0" step="0.01" value="'+(simSell[h.productId]||'')+'" placeholder="0" style="width:110px" onchange="setSim(\'sell\',\''+h.productId+'\',this.value)"></td>'
+      + '</tr>';
+  });
+  sTb.innerHTML = sHtml + '</tbody>';
+
+  const buyers = hs.map(h=>({pid:h.productId, name:h.productName, amount:h.amount, rate:simRate(h.productId, hs), quota:metaOf(h.productId).quota}))
+    .concat((state.pool||[]).filter(p=>p.quota==='open'||p.quota==='tight')
+      .filter(p=>!hs.some(h=>h.productId===p.pid))
+      .map(p=>({pid:p.pid, name:p.name, amount:0, rate:(p.rate3||0), quota:p.quota})))
+    .filter(x=>x.quota==='open' || x.quota==='tight')
+    .sort((a,b)=>b.rate-a.rate);
+  let bHtml = '<thead><tr><th>产品</th><th>现持有</th><th>近3月</th><th>剩余额度</th><th>本次买入</th><th>买后占比</th></tr></thead><tbody>';
+  buyers.forEach(x=>{
+    const afterAmt = (c.after[x.pid]||0);
+    const wAfter = c.total0>0 ? afterAmt/c.total0*100 : 0;
+    bHtml += '<tr>'
+      + '<td>'+x.name+'</td>'
+      + '<td style="text-align:right">'+(x.amount>0? fmt(x.amount,0) : '—')+'</td>'
+      + '<td style="text-align:right;color:'+aColor(x.rate)+'">'+aPct(x.rate)+'</td>'
+      + '<td><input type="number" min="0" step="0.01" value="'+(simQuota[x.pid]!=null? simQuota[x.pid] : '')+'" placeholder="不限" style="width:100px" onchange="setSim(\'quota\',\''+x.pid+'\',this.value)"></td>'
+      + '<td><input type="number" min="0" step="0.01" value="'+(simBuy[x.pid]||'')+'" placeholder="0" style="width:110px" onchange="setSim(\'buy\',\''+x.pid+'\',this.value)"></td>'
+      + '<td style="text-align:right">'+(afterAmt>0.01? wAfter.toFixed(1)+'%' : '—')+'</td>'
+      + '</tr>';
+  });
+  bTb.innerHTML = bHtml + '</tbody>';
+}
+
+// ===== 收益归因（F5） =====
+function prodAnnual(pid){
+  const nm = state.dailyNav[pid] || {};
+  const ds = Object.keys(nm).sort();
+  if(ds.length < 5) return null;
+  const base = ds[0], last = ds[ds.length-1];
+  const span = aDnum(last) - aDnum(base);
+  if(span < 20) return null;
+  return (nm[last]/nm[base] - 1)/span*365*100;
+}
+function closedAttr(){
+  const alive = {};
+  currentHoldings().forEach(h=>{ alive[h.productId] = 1; });
+  const out = [];
+  state.holdings.forEach(h=>{
+    if(alive[h.productId]) return;
+    const buys = (h.trades||[]).filter(t=>t.type==='buy' && t.status==='confirmed');
+    const reds = (h.trades||[]).filter(t=>t.type==='redeem' && t.status==='confirmed');
+    if(!buys.length || !reds.length) return;
+    const cost = buys.reduce((s,t)=>s+(t.amount||0),0);
+    const proceeds = reds.reduce((s,t)=>s+(t.amount||0),0);
+    const dates = buys.map(t=>t.confirmDate||t.date).concat(reds.map(t=>t.confirmDate||t.date)).filter(Boolean).sort();
+    if(!dates.length) return;
+    const days = Math.max(1, aDnum(dates[dates.length-1]) - aDnum(dates[0]));
+    out.push({name:h.productName, cost:cost, proceeds:proceeds, days:days,
+      annual: cost>0 ? (proceeds-cost)/cost/days*365*100 : 0,
+      prod: prodAnnual(h.productId), pnl: proceeds-cost});
+  });
+  return out;
+}
+function renderAttr(rows, total){
+  const elSum = document.getElementById('aAttrSum');
+  const tb = document.getElementById('aAttr');
+  if(!elSum || !tb) return;
+  const asOf = document.getElementById('aAttrAsOf');
+  if(asOf) asOf.textContent = '按当前权重分解 · 年化 %';
+
+  const items = rows.map(r=>{
+    const prod = prodAnnual(r.productId);
+    const ok = prod!=null;
+    return {pid:r.productId, name:r.productName, w:r.w, amount:r.amount, actual:r.annual,
+      prod:prod, ok:ok,
+      sel: r.w/100*(ok ? prod : r.annual),
+      tm: ok ? r.w/100*(r.annual-prod) : 0};
+  });
+  const sel = items.reduce((s,x)=>s+(x.sel||0),0);
+  const tm = items.reduce((s,x)=>s+(x.tm||0),0);
+  const actual = items.reduce((s,x)=>s+x.w/100*x.actual,0);
+
+  const worst = items.filter(x=>x.ok).sort((a,b)=>a.tm-b.tm)[0];
+  const best = items.filter(x=>x.ok).sort((a,b)=>b.tm-a.tm)[0];
+  let concl = '';
+  if(tm <= -0.3 && worst){
+    concl = '这些产品本身能赚 <b>'+aPct(sel)+'</b>，你实际只拿到 <b>'+aPct(actual)+'</b>：差掉的 '+Math.abs(tm).toFixed(2)+'pp 全在买点上，最大来源是 <b>'+worst.name+'</b>（产品 '+aPct(worst.prod)+'、你 '+aPct(worst.actual)+'）。';
+  } else if(tm >= 0.3 && best){
+    concl = '产品本身 '+aPct(sel)+'，你靠买点/卖点多拿了 <b>'+tm.toFixed(2)+'pp</b>，主要来自 <b>'+best.name+'</b>（产品 '+aPct(best.prod)+'、你 '+aPct(best.actual)+'）。';
+  } else {
+    concl = '选品和择时基本打平：产品自身 '+aPct(sel)+'、择时 '+(tm>0?'+':'')+tm.toFixed(2)+'pp，合计 '+aPct(actual)+'。收益差距不来自买点，来自产品结构和权重。';
+  }
+
+  elSum.innerHTML = ''
+    + '<div style="display:flex;gap:26px;flex-wrap:wrap;align-items:baseline">'
+    + '<div><div style="font-size:12px;color:var(--text2)">选品年化（产品自身）</div>'
+    + '<div style="font-size:22px;font-weight:600">'+aPct(sel)+'</div></div>'
+    + '<div><div style="font-size:12px;color:var(--text2)">择时（买点）</div>'
+    + '<div style="font-size:22px;font-weight:600;color:'+aColor(tm)+'">'+(tm>0?'+':'')+tm.toFixed(2)+'pp</div></div>'
+    + '<div><div style="font-size:12px;color:var(--text2)">合计 = 你的实际</div>'
+    + '<div style="font-size:22px;font-weight:600">'+aPct(actual)+'</div></div>'
+    + '<div><div style="font-size:12px;color:var(--text2)">一年对应的钱</div>'
+    + '<div style="font-size:15px">选品 '+sign(sel/100*total)+'¥'+fmt(sel/100*total,0)
+    + ' · 择时 '+sign(tm/100*total)+'¥'+fmt(tm/100*total,0)+'</div></div>'
+    + '</div>'
+    + '<div style="font-size:13px;margin-top:10px;line-height:1.7">'+concl+'</div>';
+
+  const tr = items.slice().sort((a,b)=>Math.abs(b.tm||0)-Math.abs(a.tm||0));
+  let html = '<thead><tr><th>产品</th><th>占比</th><th>你的实际年化</th><th>产品自身年化</th><th>择时差</th><th>选品贡献</th><th>择时贡献</th></tr></thead><tbody>';
+  tr.forEach(x=>{
+    const prodTxt = x.ok ? aPct(x.prod) : '<span style="color:var(--text2)">序列太短</span>';
+    const tmTxt = x.ok ? ((x.tm>0?'+':'')+x.tm.toFixed(2)+'pp') : '<span style="color:var(--text2)">—</span>';
+    html += '<tr>'
+      + '<td>'+x.name+'<div style="font-size:11px;color:var(--text2)">¥'+fmt(x.amount,0)+'</div></td>'
+      + '<td style="text-align:right">'+x.w.toFixed(1)+'%</td>'
+      + '<td style="text-align:right;color:'+aColor(x.actual)+'">'+aPct(x.actual)+'</td>'
+      + '<td style="text-align:right;color:'+aColor(x.ok?x.prod:null)+'">'+prodTxt+'</td>'
+      + '<td style="text-align:right;color:'+aColor(x.tm)+'">'+tmTxt+'</td>'
+      + '<td style="text-align:right">+'+(x.sel).toFixed(2)+'pp</td>'
+      + '<td style="text-align:right;color:'+aColor(x.tm)+'">'+(x.ok ? ((x.tm>0?'+':'')+x.tm.toFixed(2)+'pp') : '—')+'</td>'
+      + '</tr>';
+  });
+  tb.innerHTML = html + '</tbody>';
+
+  const elC = document.getElementById('aAttrClosed');
+  if(elC){
+    const cs = closedAttr();
+    if(!cs.length){ elC.textContent = ''; }
+    else {
+      const cost = cs.reduce((s,x)=>s+x.cost,0);
+      const pnl = cs.reduce((s,x)=>s+x.pnl,0);
+      const ann = cost>0 ? cs.reduce((s,x)=>s+(x.annual||0)*x.cost,0)/cost : 0;
+      const withProd = cs.filter(x=>x.prod!=null);
+      const prodW = cost>0 ? withProd.reduce((s,x)=>s+x.prod*x.cost,0)/cost : 0;
+      elC.innerHTML = '已平仓 '+cs.length+' 只：投入 ¥'+fmt(cost,0)+'、实现 '+sign(pnl)+'¥'+fmt(pnl,0)
+        + '（成本加权年化 '+aPct(ann)+'）；同期这些产品自身年化 '+aPct(prodW)
+        + ' → 择时 '+(ann-prodW>0?'+':'')+(ann-prodW).toFixed(2)+'pp。';
+    }
+  }
+}
+
+function renderAnalysis(){
+  const elTop = document.getElementById('aTop');
+  if(!elTop) return;
+  const hs = currentHoldings();
+  const total = hs.reduce((s,h)=>s+h.amount,0);
+  const cost  = hs.reduce((s,h)=>s+h.cost,0);
+  const pnl = total-cost;
+  const rows = hs.map(h=>{
+    const w = total>0 ? h.amount/total*100 : 0;
+    const a7 = aPeriodAnnual(h.productId,7), a1 = aPeriodAnnual(h.productId,30), a3 = aPeriodAnnual(h.productId,90);
+    const dd = aDrawdown(h.productId,90);
+    return Object.assign({}, h, {w, a7, a1, a3, dd, vtype:aType(dd), vlabel:aLabel(dd)});
+  }).sort((a,b)=>b.amount-a.amount);
+
+  const wAnn = cost>0 ? rows.reduce((s,r)=>s+r.annual*r.cost,0)/cost : 0;
+  const mvAmt = rows.filter(r=>r.vtype==='市值法'||r.vtype==='近乎不回撤').reduce((s,r)=>s+r.amount,0);
+  const mvShare = total>0 ? mvAmt/total*100 : 0;
+  const top = rows[0]||null;
+  const newest = rows.map(r=>r.latestDate).filter(Boolean).sort().pop()||'-';
+  const pendingCount = state.holdings.reduce((s,h)=>s+(h.trades||[]).filter(t=>t.status==='pending').length,0);
+  const asOf = document.getElementById('aAsOf');
+  const navCount = Object.keys(state.dailyNav||{}).reduce((s,pid)=>s+Object.keys(state.dailyNav[pid]||{}).length,0);
+  if(asOf) asOf.textContent = '净值截至 '+newest+' · 本页已载入 '+navCount+' 个净值点' + (pendingCount? ' · 在途 '+pendingCount+' 笔':'');
+
+  renderTopLine(rows, total, wAnn);
+
+  const tb = document.getElementById('aTable');
+  if(tb){
+    let html = '<thead><tr><th>产品</th><th>金额</th><th>占比</th><th>持有年化</th><th>近1月</th><th>近3月</th><th>90日下跌日</th><th>90日回撤</th></tr></thead><tbody>';
+    rows.forEach(r=>{
+      const ddTxt = r.dd.n>1 ? (r.dd.decl+'/'+r.dd.n) : '-';
+      const tag = r.vlabel.indexOf('市值')>=0
+        ? '<span style="font-size:10px;color:var(--primary);border:1px solid var(--border);border-radius:3px;padding:0 3px;margin-left:4px">市值</span>'
+        : '<span style="font-size:10px;color:var(--text2);border:1px solid var(--border);border-radius:3px;padding:0 3px;margin-left:4px">待核</span>';
+      html += '<tr>'
+        + '<td title="'+(VALUATION_NOTES[r.productId]||'')+'">'+r.productName+tag+'<div style="font-size:11px;color:var(--text2)">'+r.agencyName+'</div></td>'
+        + '<td style="text-align:right">'+fmt(r.amount)+'</td>'
+        + '<td style="text-align:right">'+r.w.toFixed(1)+'%</td>'
+        + '<td style="text-align:right;color:'+aColor(r.annual)+'">'+aPct(r.annual)+'</td>'
+        + '<td style="text-align:right;color:'+aColor(r.a1)+'">'+aPct(r.a1)+'</td>'
+        + '<td style="text-align:right;color:'+aColor(r.a3)+'">'+aPct(r.a3)+'</td>'
+        + '<td style="text-align:right">'+ddTxt+'</td>'
+        + '<td style="text-align:right;color:'+aColor(r.dd.mdd)+'">'+(r.dd.mdd===0?'0.00%':aPct(r.dd.mdd))+'</td>'
+        + '</tr>';
+    });
+    tb.innerHTML = html + '</tbody>';
+  }
+
+  const alerts = [];
+  rows.forEach(r=>{
+    if(r.w>=25) alerts.push(['warn','集中度过高', r.productName+' 占 '+r.w.toFixed(1)+'%，单只已超过组合的 1/4。']);
+    if(r.w>=10 && r.annual<1.2) alerts.push(['warn','重仓 + 低收益', r.productName+' 占 '+r.w.toFixed(1)+'%，持有年化只有 '+aPct(r.annual)+'。']);
+    if(r.a1!=null && r.a1<0) alerts.push(['info','近1月为负', r.productName+' 近 1 月年化 '+aPct(r.a1)+'，属市值法回撤段，别在这个位置按短期收益率排序换仓。']);
+    if(r.a7!=null && r.a3!=null && r.a3>0 && r.a7>r.a3*2) alerts.push(['info','短期收益是中期两倍', r.productName+' 近7日 '+aPct(r.a7)+' vs 近3月 '+aPct(r.a3)+'，这个 7 日数字大概率是阶段性高点。']);
+    if(r.latestDate && newest!=='-' && (aDnum(newest)-aDnum(r.latestDate))>3) alerts.push(['info','净值待补', r.productName+' 最后净值日 '+r.latestDate+'，落后组合 '+(aDnum(newest)-aDnum(r.latestDate))+' 天。']);
+  });
+  const elA = document.getElementById('aAlerts');
+  const acnt = document.getElementById('aAlertCnt');
+  if(acnt) acnt.textContent = alerts.length ? alerts.length+' 条' : '无';
+  if(elA){
+    if(!alerts.length){ elA.innerHTML = '<div style="font-size:13px;color:var(--text2)">暂无异常。</div>'; }
+    else{
+      elA.innerHTML = alerts.slice(0,12).map(a=>{
+        const c = a[0]==='warn' ? 'var(--up)' : 'var(--primary)';
+        return '<div style="border-left:3px solid '+c+';padding:8px 10px;background:#fafbfc;border-radius:6px;margin-bottom:8px">'
+          + '<div style="font-size:13px;font-weight:600">'+a[1]+'</div>'
+          + '<div style="font-size:12px;color:var(--text2);margin-top:2px">'+a[2]+'</div></div>';
+      }).join('') + (alerts.length>12 ? '<div style="font-size:12px;color:var(--text2)">还有 '+(alerts.length-12)+' 条…</div>' : '');
+    }
+  }
+
+  const todos = [
+    ['稳富中短久期7天2A（26万，占28%）','分三批迁出：净值回到 1.0149 / 1.0155 / 1.0160 各走 1/3；到 2027-01-31 仍没等到就无条件走最后一批。'],
+    ['承接池：先查额度，再谈收益','惠农鸿运、稳富纯债30天已无份额可申购，不能当承接容器。可承接的只有「还有额度」的产品：稳富增强优嘉1月A（现 6 万，年化 2.20%、近3月 2.33%）、交银·稳享灵动慧利日申周赎3号（新渠道，成立以来 2.76%）、宁欣89号（刚进 2 天，暂不动）。'],
+    ['华夏稳鑫增利80天C + 华夏30天滚动C（约1万）','近1月年化 -7.09% / -4.24%，用公募短债做 7–14 天短打方向就不对，认亏清掉，别等回本。'],
+    ['匠心灵动14天9期（20.2万，占22%）','持有年化 1.82%、近1月 1.43%——不加仓，让它做稳定底仓但不再扩大。'],
+    ['排序口径','以后调仓只看「近3月 + 90日下跌日占比」两项，不看 7 日年化；先确认额度，再比收益。']
+  ];
+  const elT = document.getElementById('aTodo');
+  if(elT){
+    elT.innerHTML = todos.map((t,i)=>'<div style="display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">'
+      + '<div style="font-size:12px;color:var(--text2);min-width:16px">'+(i+1)+'</div>'
+      + '<div><div style="font-size:13px;font-weight:600">'+t[0]+'</div>'
+      + '<div style="font-size:12px;color:var(--text2);margin-top:3px;line-height:1.6">'+t[1]+'</div></div></div>').join('');
+  }
+
+  renderTargetBoard(rows, total);
+  renderAttr(rows, total);
+  renderQuotaPool();
+  renderRedeemCalendar();
+  renderSim();
+}
+
 // init
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('zh-CN');
 document.getElementById('tDate').value = new Date().toISOString().slice(0,10);
-function renderAll(){ renderOverview(); renderHoldings(); renderTrades(); renderQuick(); initNavDel(); renderRegCodeList(); renderProductAdmin(); }
+function renderAll(){ ensureMeta(); renderOverview(); renderHoldings(); renderTrades(); renderQuick(); renderAnalysis(); renderConfig(); initNavDel(); renderRegCodeList(); renderProductAdmin(); }
 document.querySelectorAll('#nav button').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
 renderOverview();
 </script>
