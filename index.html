@@ -198,8 +198,19 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
       <div id="aTop"></div>
     </div>
     <div class="panel">
-      <h2>调仓预案 <span style="font-size:12px;color:var(--text2);font-weight:400">预案 · 设定于 2026-12-02 · 非今日结论</span> <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAsOf"></span></h2>
+      <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">调仓预案 <span id="aPlanAsOf" style="font-size:12px;color:var(--text2);font-weight:400">预案 · 非今日结论</span> <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAsOf"></span><button class="btn" onclick="togglePlanEdit(true)" style="font-size:11px;padding:2px 8px;margin-left:auto">编辑</button></h2>
       <div id="aTodo"></div>
+      <div id="aPlanEdit" style="display:none;margin-top:12px;border-top:1px dashed var(--border);padding-top:12px">
+        <div style="font-size:12px;color:var(--text2);margin-bottom:6px;line-height:1.7">每条形如「#标题」开头一行，下一行起写内容，空行忽略。改完点保存，立即生效、同步 Supabase，<b>不需要重新发布</b>。</div>
+        <textarea id="planText" spellcheck="false" style="width:100%;height:280px;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.7;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);box-sizing:border-box"></textarea>
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
+          <label style="font-size:12px;color:var(--text2)">设定日期 <input id="planAsOf" type="date" style="font-size:12px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"></label>
+          <button class="btn" onclick="savePlan()">保存</button>
+          <button class="btn" onclick="resetPlan()">恢复默认</button>
+          <button class="btn" onclick="togglePlanEdit(false)">取消</button>
+          <span id="planStat" style="font-size:12px;color:var(--text2)"></span>
+        </div>
+      </div>
     </div>
     <div class="panel">
       <h2>目标配置 vs 实际 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aTargetSum"></span></h2>
@@ -1387,6 +1398,7 @@ function renderProductAdmin(){
 }
 
 function exportData(){
+  state.exportedAt = new Date().toISOString();   // 备份文件写真实导出时间，别再停在 2026-10-28
   const blob = new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1403,6 +1415,15 @@ document.getElementById('importFile').addEventListener('change', function(e){
 function aDnum(s){ return Date.parse(s+'T00:00:00Z')/86400000; }
 function aPct(v){ if(v==null||isNaN(v)) return '-'; return (v>=0?'+':'')+Number(v).toFixed(2)+'%'; }
 function aColor(v){ return (v==null||isNaN(v)) ? 'var(--text2)' : (v>=0?'var(--up)':'var(--down)'); }
+function aSeries(pid){
+  const nm = state.dailyNav[pid]||{};
+  const ds = Object.keys(nm).sort();
+  if(!ds.length) return {n:0, span:0, cum:null, first:null, last:null};
+  const first = ds[0], last = ds[ds.length-1];
+  const span = Math.round(aDnum(last) - aDnum(first));
+  const v0 = nm[first], v1 = nm[last];
+  return {n:ds.length, span:span, cum:(v0>0 ? (v1/v0-1)*100 : null), first:first, last:last};
+}
 function aPeriodAnnual(pid, days){
   const nm = state.dailyNav[pid]||{};
   const ds = Object.keys(nm).sort();
@@ -1475,12 +1496,38 @@ const META_SEED = {
   '1793344491561': {target:0, cap:2, quota:'open'},
   '1793344546669': {target:0, cap:2, quota:'open'}
 };
+
+// 调仓预案：文案存 ledger_meta.data.plan + 本地，页面内可编辑，改文案不用重新发布。
+// minSpan = 年化口径门槛：净值序列跨度不足这么多天的品种，只报「持有期累计」，不做年化外推。
+const PLAN_DEFAULT = {
+  asOf: '2026-12-07',
+  minSpan: 90,
+  items: [
+    ['稳富中短久期7天2A — 分三批迁出',
+     '净值回到 1.0149 / 1.0155 / 1.0160 各走 1/3；到 2027-01-31 仍没等到，无条件清最后一批。当前市值与占比看上方结论条，本预案不写死数字。'],
+    ['承接池 — 先查额度，再谈收益',
+     '惠农鸿运、稳富纯债30天已无份额可申购，不可当承接容器。其余按「还有额度」筛：优嘉1月A、交银·稳享灵动慧利日申周赎3号、宁欣89号（刚进仓，暂不动）。额度状态见「承接池」折叠区逐只标注。'],
+    ['华夏稳鑫80天C — 到期自然退出，不用再操作',
+     '已设「到期赎回」，窗口 2027-01-11（周一），到期自动赎回、不收赎回费。'],
+    ['华夏30天滚动C — 12-21 当天必须手动赎',
+     '未设到期赎回，默认滚入下一期；窗口 2026-12-21（周一）当天手动点赎回，错过要等 2027-01-19。当天看最近一个完整周期：负的或接近 0 就走。'],
+    ['匠心灵动14天9期 — 只守不扩',
+     '作稳定底仓：不加仓、不扩大占比。'],
+    ['排序口径 — 定死',
+     '只看「近3月年化 + 90日下跌日占比」两项，不看 7 日年化；先确认额度，再比收益。净值序列不足 90 天的品种只认「持有期累计」，不认年化。'],
+    ['净值自检 — 动手前先看这一步',
+     '最新净值日期不是今天、或点数比昨天少，先当数据没同步查（看标题旁「已载入 N 个点」和日报比对），别在脏数据上做调仓决策。']
+  ]
+};
 let metaReady = false;
 
 function ensureMeta(){
   if(!state.productMeta) state.productMeta = {};
   if(!Array.isArray(state.pool)) state.pool = JSON.parse(JSON.stringify(POOL_DEFAULT));
   if(!state.metaUpdatedAt) state.metaUpdatedAt = '';
+  if(!state.plan || !Array.isArray(state.plan.items) || !state.plan.items.length) state.plan = JSON.parse(JSON.stringify(PLAN_DEFAULT));
+  if(!state.plan.asOf) state.plan.asOf = PLAN_DEFAULT.asOf;
+  if(!state.plan.minSpan) state.plan.minSpan = PLAN_DEFAULT.minSpan;
 }
 function poolOf(pid){ return (state.pool||[]).find(x=>x.pid===pid) || null; }
 function nameOfPid(pid){
@@ -1567,11 +1614,12 @@ function saveMeta(){
   state.metaUpdatedAt = new Date().toISOString();
   try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
   renderCfgStat();
+  renderPlanStat();
   if(!metaReady) return;
   fetch(SUPABASE_URL + "/rest/v1/ledger_meta?on_conflict=user_id", {
     method: "POST",
     headers: Object.assign({}, SB_AUTH_HEADERS(), {Prefer: "resolution=merge-duplicates,return=minimal"}),
-    body: JSON.stringify({data: {productMeta: state.productMeta||{}, pool: state.pool||[]}, updated_at: state.metaUpdatedAt})
+    body: JSON.stringify({data: {productMeta: state.productMeta||{}, pool: state.pool||[], plan: state.plan||null}, updated_at: state.metaUpdatedAt})
   }).catch(()=>{ toast('参数同步失败，稍后自动重试'); });
 }
 async function loadMeta(){
@@ -1587,6 +1635,7 @@ async function loadMeta(){
         const d = rows[0].data || {};
         if(d.productMeta) state.productMeta = d.productMeta;
         if(Array.isArray(d.pool)) state.pool = d.pool;
+        if(d.plan && Array.isArray(d.plan.items) && d.plan.items.length) state.plan = d.plan;
         state.metaUpdatedAt = cloudAt;
         try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
       } else { saveMeta(); }
@@ -1594,9 +1643,77 @@ async function loadMeta(){
   }catch(e){ metaReady = false; console.warn('参数表未就绪，改用本机参数', e); }
   renderCfgStat();
 }
+
+// ===== 调仓预案：页面内编辑（改文案不用发布）=====
+function planOf(){ ensureMeta(); return state.plan; }
+function planItems(){ const p = planOf(); return (p.items && p.items.length) ? p.items : PLAN_DEFAULT.items; }
+function aMinSpan(){ const p = planOf(); return (p.minSpan>0) ? p.minSpan : PLAN_DEFAULT.minSpan; }
+function planToText(items){ return (items||[]).map(t=>'#'+(t[0]||'')+'\n'+(t[1]||'')).join('\n'); }
+function textToPlan(txt){
+  const out = []; let cur = null;
+  String(txt||'').split(/\r?\n/).forEach(line=>{
+    const s = line.trim();
+    if(!s) return;
+    if(s.charAt(0)==='#'){
+      if(cur) out.push(cur);
+      cur = [s.replace(/^#+\s*/,''), ''];
+    } else if(cur){
+      cur[1] = cur[1] ? cur[1]+' '+s : s;
+    }
+  });
+  if(cur) out.push(cur);
+  return out.filter(t=>t[0] && String(t[0]).trim());
+}
+function renderPlanStat(){
+  const el = document.getElementById('planStat');
+  if(el){
+    el.innerHTML = (metaReady
+        ? '<span style="color:var(--down)">已同步 Supabase，换设备也在</span>'
+        : '<span style="color:var(--up)">只存本机（参数表未就绪）</span>')
+      + ' · 当前 ' + planItems().length + ' 条';
+  }
+  const head = document.getElementById('aPlanAsOf');
+  if(head) head.textContent = '预案 · 设定于 ' + (planOf().asOf || PLAN_DEFAULT.asOf) + ' · 非今日结论';
+}
+function togglePlanEdit(show){
+  const box = document.getElementById('aPlanEdit');
+  if(!box) return;
+  if(show === false){ box.style.display = 'none'; return; }
+  const ta = document.getElementById('planText');
+  if(ta) ta.value = planToText(planItems());
+  const d = document.getElementById('planAsOf');
+  if(d) d.value = planOf().asOf || PLAN_DEFAULT.asOf;
+  box.style.display = 'block';
+  renderPlanStat();
+}
+function savePlan(){
+  const ta = document.getElementById('planText');
+  const items = textToPlan(ta ? ta.value : '');
+  if(!items.length){ toast('至少保留一条。格式：以 # 开头的一行是标题，下一行起是内容'); return; }
+  const d = document.getElementById('planAsOf');
+  const asOf = (d && d.value) ? d.value : new Date().toISOString().slice(0,10);
+  state.plan = {asOf: asOf, minSpan: aMinSpan(), items: items};
+  saveMeta();
+  renderAnalysis();
+  togglePlanEdit(false);
+  toast('预案已保存（'+items.length+' 条）');
+}
+function resetPlan(){
+  if(!confirm('恢复默认预案文案？会覆盖你现在写的全部内容。')) return;
+  state.plan = JSON.parse(JSON.stringify(PLAN_DEFAULT));
+  saveMeta(); renderAnalysis(); togglePlanEdit(true);
+  toast('已恢复默认');
+}
 function aAddDays(dateStr, n){
   const d = new Date(dateStr+'T00:00:00Z');
   d.setUTCDate(d.getUTCDate()+(n||0));
+  return d.toISOString().slice(0,10);
+}
+// 到期日遇周六、周日顺延到下一个工作日（不含法定节假日，需自行核对）
+function aNextWorkday(dateStr){
+  const d = new Date(dateStr+'T00:00:00Z');
+  let guard = 0;
+  while((d.getUTCDay()===0 || d.getUTCDay()===6) && guard<6){ d.setUTCDate(d.getUTCDate()+1); guard++; }
   return d.toISOString().slice(0,10);
 }
 
@@ -1730,17 +1847,33 @@ function renderRedeemCalendar(){
   if(!el) return;
   const today = new Date().toISOString().slice(0,10);
   const hs = currentHoldings();
-  const items = [];
+  const raw = [];
   hs.forEach(h=>{
     const m = metaOf(h.productId);
+    const hold = m.holdDays||0;
+    // 名称含「滚动」= 滚动持有类：不是过了首次持有期就随时可赎，而是每个运作期到期日才能赎，过期自动进下一期
+    const rolling = /滚动/.test(h.productName||'') && hold>0;
     (h.trades||[]).filter(t=>t.type==='buy' && t.status==='confirmed' && (t.shares||0)>0).forEach(t=>{
       const d0 = t.confirmDate || t.date;
       if(!d0) return;
-      items.push({pid:h.productId, name:h.productName, buy:d0, due:aAddDays(d0, m.holdDays||0), amount:t.amount||0});
+      raw.push({pid:h.productId, name:h.productName, buy:d0, holdDays:hold, rolling:rolling,
+        due:aAddDays(d0, hold), amount:t.amount||0, rounds:1});
     });
   });
-  const past = items.filter(x=>x.due<=today);
-  const future = items.filter(x=>x.due>today).sort((a,b)=>a.due.localeCompare(b.due));
+  // 到期日先顺延到工作日；滚动持有类再按整数倍周期往后滚，直到最近一个「今天或以后」的窗口
+  const items = raw.map(x=>{
+    let due = aNextWorkday(x.due);
+    if(x.rolling){
+      while(due < today && x.rounds < 200){
+        x.rounds++;
+        due = aNextWorkday(aAddDays(x.buy, x.holdDays*x.rounds));
+      }
+    }
+    x.due = due;
+    return x;
+  });
+  const past = items.filter(x=>x.due<=today && !x.rolling);
+  const future = items.filter(x=>x.due>today || (x.rolling && x.due===today)).sort((a,b)=>a.due.localeCompare(b.due));
   let html = '';
   if(past.length){
     const byPid = {};
@@ -1776,9 +1909,11 @@ function renderRedeemCalendar(){
       + ' <span style="font-weight:400;font-size:12px;color:var(--text2)">'+list.length+' 笔 · ¥'+fmt(sum,0)+'</span></div>';
     list.forEach(x=>{
       const daysLeft = Math.round((new Date(x.due+'T00:00:00Z') - new Date(today+'T00:00:00Z'))/86400000);
-      const tag = daysLeft<=7 ? '<span style="color:var(--up)">还有 '+daysLeft+' 天</span>' : '<span style="color:var(--text2)">还有 '+daysLeft+' 天</span>';
+      const label = daysLeft===0 ? '今天窗口' : '还有 '+daysLeft+' 天';
+      const tag = daysLeft<=7 ? '<span style="color:var(--up)">'+label+'</span>' : '<span style="color:var(--text2)">'+label+'</span>';
+      const rollTag = x.rolling ? ' <span style="font-size:10px;color:var(--primary);border:1px solid var(--border);border-radius:3px;padding:0 3px">滚动第 '+x.rounds+' 期</span>' : '';
       html += '<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border);gap:8px">'
-        + '<span>'+x.name+' <span style="color:var(--text2)">买入 '+x.buy+'</span></span>'
+        + '<span>'+x.name+rollTag+' <span style="color:var(--text2)">买入 '+x.buy+'</span></span>'
         + '<span style="font-variant-numeric:tabular-nums;white-space:nowrap">'+tag+' · 到期 '+x.due+' · ¥'+fmt(x.amount,0)+'</span>'
         + '</div>';
     });
@@ -1786,7 +1921,10 @@ function renderRedeemCalendar(){
   });
   const cnt = document.getElementById('aCalCnt');
   if(cnt) cnt.textContent = '未来 30 天内 '+future.filter(x=>aDnum(x.due)-aDnum(today)<=30).length+' 笔 · 共 '+future.length+' 笔待到期';
-  el.innerHTML = html || '<div style="font-size:13px;color:var(--text2)">暂无可赎回记录。</div>';
+  el.innerHTML = (html || '<div style="font-size:13px;color:var(--text2)">暂无可赎回记录。</div>')
+    + '<div style="font-size:11px;color:var(--text2);padding-top:8px;line-height:1.7">'
+    + '滚动持有类（名称含「滚动」）不进「随时可赎」：每个运作期到期日才能赎，过期未赎自动进入下一期，这里显示的是最近一个未过的窗口。'
+    + '到期日遇周六周日已顺延到工作日，<b>法定节假日需自行核对</b>（春节、国庆这类会让实际窗口再往后挪）。</div>';
 }
 
 function renderMetaEditor(){
@@ -2148,7 +2286,9 @@ function renderAnalysis(){
     const w = total>0 ? h.amount/total*100 : 0;
     const a7 = aPeriodAnnual(h.productId,7), a1 = aPeriodAnnual(h.productId,30), a3 = aPeriodAnnual(h.productId,90);
     const dd = aDrawdown(h.productId,90);
-    return Object.assign({}, h, {w, a7, a1, a3, dd, vtype:aType(dd), vlabel:aLabel(dd)});
+    const ser = aSeries(h.productId);
+    return Object.assign({}, h, {w, a7, a1, a3, dd, vtype:aType(dd), vlabel:aLabel(dd),
+      span:ser.span, spanN:ser.n, spanCum:ser.cum, firstDate:ser.first});
   }).sort((a,b)=>b.amount-a.amount);
 
   const wAnn = cost>0 ? rows.reduce((s,r)=>s+r.annual*r.cost,0)/cost : 0;
@@ -2165,31 +2305,47 @@ function renderAnalysis(){
 
   const tb = document.getElementById('aTable');
   if(tb){
-    let html = '<thead><tr><th>产品</th><th>金额</th><th>占比</th><th>持有年化</th><th>近1月</th><th>近3月</th><th>90日下跌日</th><th>90日回撤</th></tr></thead><tbody>';
+    let html = '<thead><tr><th>产品</th><th>金额</th><th>占比</th><th>持有年化</th><th>近1月年化</th><th>近3月年化</th><th>90日下跌日</th><th>90日回撤</th></tr></thead><tbody>';
+    const MIN = aMinSpan();
+    const subStyle = 'font-size:11px;color:var(--text2);font-weight:400;margin-top:2px';
     rows.forEach(r=>{
       const ddTxt = r.dd.n>1 ? (r.dd.decl+'/'+r.dd.n) : '-';
       const tag = r.vlabel.indexOf('市值')>=0
         ? '<span style="font-size:10px;color:var(--primary);border:1px solid var(--border);border-radius:3px;padding:0 3px;margin-left:4px">市值</span>'
         : '<span style="font-size:10px;color:var(--text2);border:1px solid var(--border);border-radius:3px;padding:0 3px;margin-left:4px">待核</span>';
+      // 口径：主值永远是年化（横向可比），第二行给样本天数与实际累计；样本不够的直接算全区间年化并置灰
+      const fb = (r.span>=2 && r.spanCum!=null) ? r.spanCum/r.span*365 : null;
+      const pick = v => (v!=null ? {v:v, est:false} : (fb!=null ? {v:fb, est:true} : {v:null, est:false}));
+      const A1 = pick(r.a1), A3 = pick(r.a3);
+      const cumTxt = (r.cost>0) ? ((r.holdPnl>=0?'+':'')+(r.holdPnl/r.cost*100).toFixed(2)+'%') : '-';
+      const annCell = '<span style="color:'+aColor(r.annual)+(r.holdDays<MIN?';opacity:.6':'')+'">'+aPct(r.annual)+'</span>'
+        + '<div style="'+subStyle+'">'+Math.round(r.holdDays)+' 天 · 累计 '+cumTxt+'</div>';
+      const c1 = '<span style="color:'+(A1.est?'var(--text2)':aColor(A1.v))+'">'+aPct(A1.v)+'</span>'
+        + (A1.est ? '<div style="'+subStyle+'">'+r.span+' 天样本</div>' : '');
+      const c3 = '<span style="color:'+(A3.est?'var(--text2)':aColor(A3.v))+'">'+aPct(A3.v)+'</span>'
+        + (A3.est ? '<div style="'+subStyle+'">'+r.span+' 天样本</div>' : '');
       html += '<tr>'
         + '<td title="'+(VALUATION_NOTES[r.productId]||'')+'">'+r.productName+tag+'<div style="font-size:11px;color:var(--text2)">'+r.agencyName+'</div></td>'
         + '<td style="text-align:right">'+fmt(r.amount)+'</td>'
         + '<td style="text-align:right">'+r.w.toFixed(1)+'%</td>'
-        + '<td style="text-align:right;color:'+aColor(r.annual)+'">'+aPct(r.annual)+'</td>'
-        + '<td style="text-align:right;color:'+aColor(r.a1)+'">'+aPct(r.a1)+'</td>'
-        + '<td style="text-align:right;color:'+aColor(r.a3)+'">'+aPct(r.a3)+'</td>'
+        + '<td style="text-align:right">'+annCell+'</td>'
+        + '<td style="text-align:right">'+c1+'</td>'
+        + '<td style="text-align:right">'+c3+'</td>'
         + '<td style="text-align:right">'+ddTxt+'</td>'
         + '<td style="text-align:right;color:'+aColor(r.dd.mdd)+'">'+(r.dd.mdd===0?'0.00%':aPct(r.dd.mdd))+'</td>'
         + '</tr>';
     });
-    tb.innerHTML = html + '</tbody>';
+    tb.innerHTML = html + '</tbody>'
+      + '<div style="font-size:11px;color:var(--text2);padding:8px 2px;line-height:1.7">'
+      + '三列都是<b>年化</b>，可直接横向比高低。单元格第二行给样本天数与实际累计：年化 × 天数 ÷ 365 = 累计。'
+      + '样本不足 '+MIN+' 天（净值序列跨度）的数值置灰，是把短窗口外推成一整年，只作参考、不作决策依据。</div>';
   }
 
   const alerts = [];
   rows.forEach(r=>{
     if(r.w>=25) alerts.push(['warn','集中度过高', r.productName+' 占 '+r.w.toFixed(1)+'%，单只已超过组合的 1/4。']);
-    if(r.w>=10 && r.annual<1.2) alerts.push(['warn','重仓 + 低收益', r.productName+' 占 '+r.w.toFixed(1)+'%，持有年化只有 '+aPct(r.annual)+'。']);
-    if(r.a1!=null && r.a1<0) alerts.push(['info','近1月为负', r.productName+' 近 1 月年化 '+aPct(r.a1)+'，属市值法回撤段，别在这个位置按短期收益率排序换仓。']);
+    if(r.w>=10 && r.holdDays>=aMinSpan() && r.annual<1.2) alerts.push(['warn','重仓 + 低收益', r.productName+' 占 '+r.w.toFixed(1)+'%，持有年化只有 '+aPct(r.annual)+'。']);
+    if(r.a1!=null && r.span>=30 && r.a1<0) alerts.push(['info','近1月为负', r.productName+' 近 1 月年化 '+aPct(r.a1)+'（'+r.span+' 天区间），属市值法回撤段，别在这个位置按短期收益率排序换仓。']);
     if(r.a7!=null && r.a3!=null && r.a3>0 && r.a7>r.a3*2) alerts.push(['info','短期收益是中期两倍', r.productName+' 近7日 '+aPct(r.a7)+' vs 近3月 '+aPct(r.a3)+'，这个 7 日数字大概率是阶段性高点。']);
     if(r.latestDate && newest!=='-' && (aDnum(newest)-aDnum(r.latestDate))>3) alerts.push(['info','净值待补', r.productName+' 最后净值日 '+r.latestDate+'，落后组合 '+(aDnum(newest)-aDnum(r.latestDate))+' 天。']);
   });
@@ -2210,14 +2366,9 @@ function renderAnalysis(){
 
   // 调仓预案：只放「不会随时间过期的条件与动作」。金额/占比/收益率一律由上面的结论条与体检表实时给，
   // 否则预案会与实时数据自相矛盾。每日是否动手的判断，走「导出 JSON + 固定会话日报检视」。
-  const todos = [
-    ['稳富中短久期7天2A — 分三批迁出','净值回到 1.0149 / 1.0155 / 1.0160 各走 1/3；到 2027-01-31 仍没等到，无条件清最后一批。当前市值与占比看上方结论条，本预案不写死数字。'],
-    ['承接池 — 先查额度，再谈收益','惠农鸿运、稳富纯债30天已无份额可申购，不可当承接容器。其余按「还有额度」筛：优嘉1月A、交银·稳享灵动慧利日申周赎3号、宁欣89号（刚进仓，暂不动）。额度状态见「承接池」折叠区逐只标注。'],
-    ['华夏稳鑫增利80天C + 华夏30天滚动C — 认亏清掉','用公募短债做 7–14 天短打，方向本身就不对；不设回本预期、不等反弹。亏损幅度见逐只体检，不在预案里固定。'],
-    ['匠心灵动14天9期 — 只守不扩','作稳定底仓：不加仓、不扩大占比。'],
-    ['排序口径 — 定死','只看「近3月年化 + 90日下跌日占比」两项，不看 7 日年化；先确认额度，再比收益。'],
-    ['净值自检 — 动手前先看这一步','最新净值日期不是今天、或点数比昨天少，先当数据没同步查（看标题旁「已载入 N 个点」和日报比对），别在脏数据上做调仓决策。']
-  ];
+  // 文案不再写在代码里：从 state.plan 读，页面内可编辑（见「编辑」按钮），改完不用重新发布。
+  const todos = planItems();
+  renderPlanStat();
   const elT = document.getElementById('aTodo');
   if(elT){
     elT.innerHTML = todos.map((t,i)=>'<div style="display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">'
