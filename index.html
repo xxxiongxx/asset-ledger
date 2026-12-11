@@ -166,6 +166,7 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
         <span style="display:flex;gap:4px">
           <button class="btn sm" id="btnViewMonth" onclick="setPnlView('month')">月收益</button>
           <button class="btn sm ghost" id="btnViewYear" onclick="setPnlView('year')">年收益</button>
+          <button class="btn sm ghost" onclick="openCalib()">校准</button>
         </span>
       </h2>
       <div id="pnlSummary" style="font-size:13px;color:var(--text2);margin-bottom:8px"></div>
@@ -639,6 +640,21 @@ function positionAt(h, date){
   }
   return {shares:Math.max(0,shares), cost:Math.max(0,cost)};
 }
+// 某个产品在指定日期的市值（净值取「不晚于该日的最近一个点」，没有则 0）
+function mvOn(h, date){
+  const pos = positionAt(h, date);
+  if(pos.shares<=0.01) return 0;
+  const nm = state.dailyNav[h.productId]||{};
+  const ds = Object.keys(nm).filter(d=>d<=date).sort();
+  if(!ds.length) return 0;
+  return pos.shares * nm[ds[ds.length-1]];
+}
+// 全部持仓在指定日期的总市值
+function totalMvOn(date){
+  let s = 0;
+  state.holdings.forEach(h=>{ s += mvOn(h, date); });
+  return s;
+}
 // 某产品在指定日期可用于赎回的份额（可排除正在编辑的那笔交易）
 function availableShares(h, date, excludeTid){
   let shares=0;
@@ -653,6 +669,7 @@ function availableShares(h, date, excludeTid){
   return Math.max(0, shares);
 }
 // 某产品在某日的当日盈亏（需要该产品有当日净值和前一交易日净值）
+// 口径修正：当日开始时的份额（不含当日买入）+ 当日赎回的「上一净值→赎回价」已实现差价
 function productDayPnl(h, date){
   const navMap = state.dailyNav[h.productId]||{};
   if(!navMap[date]) return 0;
@@ -660,8 +677,17 @@ function productDayPnl(h, date){
   const idx = dates.indexOf(date);
   if(idx<=0) return 0;
   const prev = navMap[dates[idx-1]];
-  const pos = positionAt(h, date);
-  return pos.shares*(navMap[date]-prev);
+  const posOpen = positionAt(h, dates[idx-1]);
+  let pnl = posOpen.shares*(navMap[date]-prev);
+  (h.trades||[]).forEach(t=>{
+    if(t.type!=='redeem' || t.status!=='confirmed') return;
+    const td = t.date||t.confirmDate;
+    if(td!==date) return;
+    const sh = Number(t.shares)||0;
+    const rn = Number(t.nav)||navMap[date];
+    if(sh>0) pnl += sh*(rn-prev);
+  });
+  return pnl;
 }
 // 每日总收益（遍历所有 holdings）
 function dailyTotalPnl(){
@@ -867,14 +893,12 @@ function showDayDetail(date){
   let total = 0;
   state.holdings.forEach(h=>{
     const pos = positionAt(h, date);
-    if(pos.shares<0.01) return;
     const navs = state.dailyNav[h.productId]||{};
     const dates = Object.keys(navs).sort();
     const idx = dates.indexOf(date);
     if(idx<0) return;
-    const nav = navs[date];
-    const prevNav = idx>0 ? navs[dates[idx-1]] : nav;
-    const dayPnl = pos.shares * (nav - prevNav);
+    const dayPnl = productDayPnl(h, date);
+    if(pos.shares<0.01 && Math.abs(dayPnl)<0.005) return;
     total += dayPnl;
     html += '<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border);font-size:13px">'
       +'<span>'+h.productName+'</span>'
@@ -967,36 +991,31 @@ function drawPnlChart(daily){
       return v/cost/days*365*100;
     } else {
       const y = k;
-      // 年视图：从1月1日到今天
-      const today = todayStr;
+      // 年视图：分母 = 年平均占用资金（手工 > 逐日平均 > 期初期末平均，见 yearDenominator）
+      // 分子优先用「账户权威收益」（收益校准里填的值），没填就用净值法累加
+      const isCur = (y === todayStr.slice(0,4));
       const yearStart = y+'-01-01';
-      const days = Math.max(1, Math.round((new Date(today)-new Date(yearStart))/86400000)+1);
-      // v0 = 去年最后一天
-      const prevYearEnd = (y-1)+'-12-31';
-      let baseMv = 0;
-      state.holdings.forEach(h=>{ baseMv += mvAt(h, prevYearEnd); });
-      let weighted = 0;
-      state.holdings.forEach(h=>{
-        h.trades.forEach(t=>{
-          if(t.status!=='confirmed') return;
-          const td = t.date||t.confirmDate;
-          if(!td || td < yearStart || td > today) return;
-          const amt = Number(t.amount)||0;
-          if(!isFinite(amt)||amt<=0) return;
-          const s = t.type==='buy' ? amt : -amt;
-          const dayIdx = Math.round((new Date(td)-new Date(yearStart))/86400000);
-          weighted += s * (days-dayIdx)/days;
-        });
-      });
-      const cost = baseMv + weighted;
-      if(cost<=0) return null;
-      return v/cost/days*365*100;
+      const periodEnd = isCur ? todayStr : (y+'-12-31');
+      const days = Math.max(1, Math.round((new Date(periodEnd)-new Date(yearStart))/86400000)+1);
+      const den = yearDenominator(y, periodEnd);
+      const cal = calibSum(y, yearStart);
+      const num = (cal!=null) ? cal : v;
+      if(cal!=null) values[i] = Math.round(cal*100)/100;
+      if(den.avg<=0) return null;
+      return num/den.avg/days*365*100;
     }
   });
 
   const total = values.reduce((s,v)=>s+v,0);
-  document.getElementById('pnlSummary').textContent =
-    (pnlView==='month' ? '近 '+keys.length+' 个月累计收益 ' : '累计收益 ')+sign(total)+fmt(total)+' 元';
+  let sumTxt = (pnlView==='month' ? '近 '+keys.length+' 个月累计收益 ' : '累计收益 ')+sign(total)+fmt(total)+' 元';
+  if(pnlView==='year'){
+    const calKeys = keys.filter(k=>calibSum(k, k+'-01-01')!=null);
+    if(calKeys.length){
+      const nvSum = calKeys.reduce((s,k)=>s+(Math.round((buckets[k]||0)*100)/100),0);
+      sumTxt += ' · 已按成交记录校准（净值法口径 '+sign(nvSum)+fmt(nvSum)+' 元）';
+    }
+  }
+  document.getElementById('pnlSummary').textContent = sumTxt;
 
   const canvas = document.getElementById('pnlChart');
   const ctx = canvas.getContext('2d');
@@ -1519,12 +1538,87 @@ const PLAN_DEFAULT = {
      '最新净值日期不是今天、或点数比昨天少，先当数据没同步查（看标题旁「已载入 N 个点」和日报比对），别在脏数据上做调仓决策。']
   ]
 };
+// 收益校准：账户级权威收益。存 ledger_meta.data.pnl，跟 plan 一样云端同步、多设备一致。
+// accounts 填了就用它替代净值法（只影响年视图分子）；baseMv 是 1 月 1 日的总市值，留空则按上年末净值自动算。
+// 2027 年起 accounts 留空即可：从 1/1 起每天都有净值，净值法本身就准。
+const PNL_DEFAULT = { years: { '2026': {
+  baseMv: 1150613,
+  baseNote: '微众 2025-12 资产月报 1,150,603.56 + 腾讯理财通 10',
+  avgMv: 1027929,
+  avgNote: '转账表 230 笔反推的日均占用（净值法只覆盖 7-14 之后，逐日平均会失真）',
+  accounts: [
+    {name:'中国银行',   amount: 6937.15, from:'2026-01-01', to:'2026-12-10', note:'20 笔申赎逐笔对账'},
+    {name:'微众银行',   amount: 5809.77, from:'2026-01-01', to:'2026-12-10', note:'资产月报 5,735.77（截 11/30）+ 12 月约 74'},
+    {name:'网商银行',   amount: 3383.36, from:'2026-01-01', to:'2026-12-10', note:'5 轮搬家已实现 2,022.97 + 匠心灵动 1,360.39'},
+    {name:'浦发银行',   amount:  539.12, from:'2026-01-01', to:'2026-12-10', note:'3 笔全部清仓'},
+    {name:'腾讯理财通', amount:   -6.74, from:'2026-01-01', to:'2026-12-10', note:'华夏两只浮亏'}
+  ]
+}}};
+function pnlCfg(y){ ensureMeta(); return ((state.pnl||{}).years||{})[y] || null; }
+function calibSum(y, fromD){
+  const c = pnlCfg(y);
+  const acc = (c && Array.isArray(c.accounts)) ? c.accounts : [];
+  if(!acc.length) return null;
+  let s = 0, n = 0;
+  acc.forEach(a=>{
+    const f = a.from || (y+'-01-01');
+    const amt = Number(a.amount);
+    if(f >= fromD && isFinite(amt)){ s += amt; n++; }
+  });
+  return n ? s : null;
+}
+// 年初基数：优先用手工值，否则取上年 12-31 的总市值（按最近一个净值日估算）
+function yearStartMv(y){
+  const c = pnlCfg(y);
+  if(c && c.baseMv!=null && c.baseMv!==''){
+    const v = Number(c.baseMv);
+    if(isFinite(v) && v>0) return v;
+  }
+  return totalMvOn((Number(y)-1)+'-12-31');
+}
+// 所有产品里最早的净值日（用来判断"这一年是否全年都有净值"）
+function earliestNavDate(){
+  let m = '';
+  Object.keys(state.dailyNav||{}).forEach(pid=>{
+    const ds = Object.keys(state.dailyNav[pid]||{}).sort();
+    if(ds.length && (!m || ds[0] < m)) m = ds[0];
+  });
+  return m;
+}
+// 年化分母（年平均占用资金），三档兜底：
+//   1) 校准里手工填了 avgMv → 用它
+//   2) 全年都有净值（最早净值日 ≤ 当年 1-20）→ 逐日总市值平均（零录入，最准）
+//   3) 否则退回 (年初 + 期末) ÷ 2
+function yearDenominator(y, periodEnd){
+  const cfg = pnlCfg(y);
+  const v0 = yearStartMv(y);
+  const v1 = totalMvOn(periodEnd);
+  if(cfg && cfg.avgMv!=null && cfg.avgMv!==''){
+    const m = Number(cfg.avgMv);
+    if(isFinite(m) && m>0) return {avg:m, v0, v1, src:'手工'};
+  }
+  const en = earliestNavDate();
+  if(en && en <= (Number(y)+'-01-20')){
+    const set = new Set();
+    Object.keys(state.dailyNav||{}).forEach(pid=>{
+      Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=periodEnd) set.add(d); });
+    });
+    const ds = Array.from(set).sort();
+    if(ds.length >= 30){
+      let s = 0;
+      ds.forEach(d=>{ s += totalMvOn(d); });
+      return {avg:s/ds.length, v0, v1, src:'逐日平均'};
+    }
+  }
+  return {avg:(v0+v1)/2, v0, v1, src:'期初期末平均'};
+}
 let metaReady = false;
 
 function ensureMeta(){
   if(!state.productMeta) state.productMeta = {};
   if(!Array.isArray(state.pool)) state.pool = JSON.parse(JSON.stringify(POOL_DEFAULT));
   if(!state.metaUpdatedAt) state.metaUpdatedAt = '';
+  if(!state.pnl || !state.pnl.years) state.pnl = JSON.parse(JSON.stringify(PNL_DEFAULT));
   if(!state.plan || !Array.isArray(state.plan.items) || !state.plan.items.length) state.plan = JSON.parse(JSON.stringify(PLAN_DEFAULT));
   if(!state.plan.asOf) state.plan.asOf = PLAN_DEFAULT.asOf;
   if(!state.plan.minSpan) state.plan.minSpan = PLAN_DEFAULT.minSpan;
@@ -1619,7 +1713,7 @@ function saveMeta(){
   fetch(SUPABASE_URL + "/rest/v1/ledger_meta?on_conflict=user_id", {
     method: "POST",
     headers: Object.assign({}, SB_AUTH_HEADERS(), {Prefer: "resolution=merge-duplicates,return=minimal"}),
-    body: JSON.stringify({data: {productMeta: state.productMeta||{}, pool: state.pool||[], plan: state.plan||null}, updated_at: state.metaUpdatedAt})
+    body: JSON.stringify({data: {productMeta: state.productMeta||{}, pool: state.pool||[], plan: state.plan||null, pnl: state.pnl||null}, updated_at: state.metaUpdatedAt})
   }).catch(()=>{ toast('参数同步失败，稍后自动重试'); });
 }
 async function loadMeta(){
@@ -1636,6 +1730,7 @@ async function loadMeta(){
         if(d.productMeta) state.productMeta = d.productMeta;
         if(Array.isArray(d.pool)) state.pool = d.pool;
         if(d.plan && Array.isArray(d.plan.items) && d.plan.items.length) state.plan = d.plan;
+        if(d.pnl && d.pnl.years) state.pnl = d.pnl; else saveMeta();
         state.metaUpdatedAt = cloudAt;
         try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
       } else { saveMeta(); }
@@ -2385,6 +2480,177 @@ function renderAnalysis(){
   renderSim();
 }
 
+// ===== 收益校准面板 =====
+let calibYear = null;
+let calibDraft = null;
+function escAttr(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function openCalib(){
+  calibYear = String(new Date().getFullYear());
+  const years = Object.keys((state.pnl||{}).years||{});
+  if(!pnlCfg(calibYear) && years.length) calibYear = years.sort()[years.length-1];
+  calibDraft = null;
+  document.getElementById('calibMask').style.display = 'block';
+  renderCalib();
+}
+function closeCalib(){ document.getElementById('calibMask').style.display = 'none'; }
+function switchCalibYear(v){ collectCalib(); calibYear = v; calibDraft = null; renderCalib(); }
+function draftFromCfg(y){
+  const c = pnlCfg(y) || {};
+  return {
+    baseMv: (c.baseMv!=null ? c.baseMv : ''),
+    baseNote: c.baseNote || '',
+    avgMv: (c.avgMv!=null ? c.avgMv : ''),
+    avgNote: c.avgNote || '',
+    accounts: (Array.isArray(c.accounts) ? c.accounts : []).map(a=>({
+      name: a.name||'', amount: (a.amount!=null ? a.amount : ''),
+      from: a.from || (y+'-01-01'), to: a.to || (y+'-12-31'), note: a.note||''
+    }))
+  };
+}
+function collectCalib(){
+  if(!calibDraft) return null;
+  const b = document.getElementById('calibBase');
+  if(b) calibDraft.baseMv = b.value.trim();
+  const bn = document.getElementById('calibBaseNote');
+  if(bn) calibDraft.baseNote = bn.value.trim();
+  const a = document.getElementById('calibAvg');
+  if(a) calibDraft.avgMv = a.value.trim();
+  const an = document.getElementById('calibAvgNote');
+  if(an) calibDraft.avgNote = an.value.trim();
+  const body = document.getElementById('calibBody');
+  if(body) body.querySelectorAll('input[data-k]').forEach(el=>{
+    const i = Number(el.dataset.i), k = el.dataset.k;
+    if(calibDraft.accounts[i]) calibDraft.accounts[i][k] = el.value.trim();
+  });
+  return calibDraft;
+}
+function renderCalib(draft){
+  if(draft) calibDraft = draft;
+  if(!calibDraft) calibDraft = draftFromCfg(calibYear);
+  const y = calibYear, d = calibDraft;
+  const daily = dailyTotalPnl();
+  let nv = 0;
+  Object.entries(daily).forEach(([k,v])=>{ if(k.startsWith(y)) nv += v; });
+  const calSum = d.accounts.reduce((s,a)=>s+(Number(a.amount)||0), 0);
+  const today = new Date().toISOString().slice(0,10);
+  const yOpts = Array.from(new Set([String(new Date().getFullYear()), y].concat(Object.keys((state.pnl||{}).years||{})))).sort();
+  let h = '';
+  h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">'
+    + '<span>年份</span>'
+    + '<select onchange="switchCalibYear(this.value)" style="padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+    + yOpts.map(v=>'<option value="'+v+'"'+(v===y?' selected':'')+'>'+v+'</option>').join('')
+    + '</select>'
+    + '<span style="color:var(--text2);font-size:12px">净值法本年合计 '+sign(nv)+fmt(nv)+' 元</span></div>';
+
+  h += '<div style="background:#fafbfc;border-radius:8px;padding:10px;margin-bottom:14px">'
+    + '<div style="font-weight:600;margin-bottom:6px">年初基数（1 月 1 日的总市值）</div>'
+    + '<div style="display:flex;gap:6px;align-items:center">'
+    + '<input id="calibBase" inputmode="decimal" value="'+escAttr(d.baseMv)+'" placeholder="留空=按上年末净值自动算" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+    + '<span>元</span></div>'
+    + '<input id="calibBaseNote" value="'+escAttr(d.baseNote)+'" placeholder="这个数从哪来的" style="width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+    + '<div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.6">留空时自动取上年 12-31 的总市值（按最近一个净值日估算）。2027 年起不用填。</div>'
+    + '</div>';
+
+  const autoInfo = (function(){
+    const en = earliestNavDate();
+    if(en && en <= (Number(y)+'-01-20')){
+      const set = new Set();
+      Object.keys(state.dailyNav||{}).forEach(pid=>{
+        Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=today) set.add(d); });
+      });
+      const ds = Array.from(set).sort();
+      if(ds.length >= 30){
+        let s = 0; ds.forEach(d=>{ s += totalMvOn(d); });
+        return {src:'逐日平均', avg:s/ds.length};
+      }
+    }
+    const v0 = yearStartMv(y), v1 = totalMvOn(today);
+    return {src:'期初期末平均', avg:(v0+v1)/2};
+  })();
+
+  h += '<div style="background:#fafbfc;border-radius:8px;padding:10px;margin-bottom:14px">'
+    + '<div style="font-weight:600;margin-bottom:6px">平均占用资金（年化分母）</div>'
+    + '<div style="display:flex;gap:6px;align-items:center">'
+    + '<input id="calibAvg" inputmode="decimal" value="'+escAttr(d.avgMv)+'" placeholder="留空=自动" style="flex:1;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+    + '<span>元</span></div>'
+    + '<input id="calibAvgNote" value="'+escAttr(d.avgNote)+'" placeholder="这个数怎么来的" style="width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+    + '<div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.6">'
+    + '留空时的自动口径：<b>'+autoInfo.src+' '+fmt(autoInfo.avg)+'</b>。'
+    + '全年都有净值（最早净值日 ≤ 1 月 20 日）才走逐日平均，否则退回期初期末平均。</div>'
+    + '</div>';
+
+  h += '<div style="font-weight:600;margin-bottom:6px">账户权威收益'
+    + '<span style="font-weight:400;color:var(--text2);font-size:12px"> · 填了就替代净值法</span></div>';
+  if(!d.accounts.length){
+    h += '<div style="font-size:12px;color:var(--text2);margin-bottom:8px;line-height:1.6">没填就走净值法。从每年 1/1 起每天都有净值时，净值法本身就是准的。</div>';
+  }
+  d.accounts.forEach((a,i)=>{
+    h += '<div style="border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px">'
+      + '<div style="display:flex;gap:6px">'
+      + '<input data-k="name" data-i="'+i+'" value="'+escAttr(a.name)+'" placeholder="账户" style="flex:1;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+      + '<input data-k="amount" data-i="'+i+'" inputmode="decimal" value="'+escAttr(a.amount)+'" placeholder="收益(元)" style="width:100px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+      + '<button class="btn sm ghost" onclick="delCalibRow('+i+')">删</button></div>'
+      + '<div style="display:flex;gap:6px;margin-top:6px">'
+      + '<input data-k="from" data-i="'+i+'" value="'+escAttr(a.from)+'" placeholder="起" style="width:104px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
+      + '<input data-k="to" data-i="'+i+'" value="'+escAttr(a.to)+'" placeholder="止" style="width:104px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
+      + '<input data-k="note" data-i="'+i+'" value="'+escAttr(a.note)+'" placeholder="说明" style="flex:1;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px"></div>'
+      + '</div>';
+  });
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">'
+    + '<button class="btn sm" onclick="addCalibRow()">+ 加一个账户</button>'
+    + '<button class="btn sm" onclick="saveCalib()">保存</button>'
+    + '<button class="btn sm ghost" onclick="clearCalib()">清空本年（回到净值法）</button></div>';
+  const useAvg = (Number(d.avgMv) > 0) ? {src:'手工', avg:Number(d.avgMv)} : autoInfo;
+  h += '<div style="font-size:12px;color:var(--text2);background:#fafbfc;border-radius:8px;padding:10px;line-height:1.8">'
+    + '校准合计 <b>'+sign(calSum)+fmt(calSum)+' 元</b>　年初基数 <b>'+(Number(d.baseMv)>0 ? fmt(Number(d.baseMv)) : '自动')+'</b><br>'
+    + '期末市值 <b>'+fmt(totalMvOn(today))+'</b>　分母 <b>'+fmt(useAvg.avg)+'（'+useAvg.src+'）</b><br>'
+    + '年化 = 校准合计 ÷ 平均占用资金 ÷ 天数 × 365。</div>';
+  document.getElementById('calibBody').innerHTML = h;
+}
+function addCalibRow(){
+  collectCalib();
+  calibDraft.accounts.push({name:'', amount:'', from:calibYear+'-01-01', to:calibYear+'-12-31', note:''});
+  renderCalib();
+}
+function delCalibRow(i){
+  collectCalib();
+  calibDraft.accounts.splice(i,1);
+  renderCalib();
+}
+function saveCalib(){
+  const d = collectCalib();
+  if(!d) return;
+  const y = calibYear;
+  const clean = {
+    baseMv: (d.baseMv===''||d.baseMv==null) ? null : (Number(d.baseMv)||0),
+    baseNote: d.baseNote||'',
+    avgMv: (d.avgMv===''||d.avgMv==null) ? null : (Number(d.avgMv)||0),
+    avgNote: d.avgNote||'',
+    accounts: d.accounts
+      .filter(a=>a.name || Number(a.amount))
+      .map(a=>({name:a.name||'', amount:Number(a.amount)||0, from:a.from||'', to:a.to||'', note:a.note||''}))
+  };
+  if(!state.pnl) state.pnl = {years:{}};
+  if(!state.pnl.years) state.pnl.years = {};
+  state.pnl.years[y] = clean;
+  saveMeta();
+  renderAll();
+  if(pnlView==='year') drawPnlChart(dailyTotalPnl());
+  renderCalib(draftFromCfg(y));
+  toast('已保存 ' + y + ' 校准');
+}
+function clearCalib(){
+  const y = calibYear;
+  if(!confirm('清空 '+y+' 的校准？年视图会回到净值法口径。')) return;
+  if(state.pnl && state.pnl.years && state.pnl.years[y]) delete state.pnl.years[y];
+  saveMeta();
+  renderAll();
+  if(pnlView==='year') drawPnlChart(dailyTotalPnl());
+  calibDraft = null;
+  renderCalib();
+  toast('已清空 ' + y + ' 校准');
+}
+
 // init
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('zh-CN');
 document.getElementById('tDate').value = new Date().toISOString().slice(0,10);
@@ -2392,5 +2658,16 @@ function renderAll(){ ensureMeta(); renderOverview(); renderHoldings(); renderTr
 document.querySelectorAll('#nav button').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
 renderOverview();
 </script>
+<!-- 收益校准弹窗 -->
+<div id="calibMask" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.45);z-index:900;overflow:auto;-webkit-overflow-scrolling:touch">
+  <div style="max-width:720px;margin:20px auto;background:#fff;border-radius:12px;padding:16px 14px;width:calc(100% - 28px);box-sizing:border-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+      <div style="font-size:15px;font-weight:600">收益校准</div>
+      <button class="btn sm ghost" onclick="closeCalib()">关闭</button>
+    </div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:10px">只改年视图的读数，不动净值和每日曲线。</div>
+    <div id="calibBody" style="font-size:13px"></div>
+  </div>
+</div>
 </body>
 </html>
