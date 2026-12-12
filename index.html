@@ -703,7 +703,7 @@ function dailyTotalPnl(){
 }
 // 当前持仓（份额>0.01）
 function currentHoldings(){
-  const today = new Date().toISOString().slice(0,10);
+  const today = fmtLocalDate(new Date());
   return state.holdings.map(h=>{
     const pos = positionAt(h, today);
     const ln = latestNav(h.productId);
@@ -815,7 +815,7 @@ function renderOverview(){
   document.getElementById('oLastMonthPnl').textContent = sign(lastMonthPnl)+fmt(lastMonthPnl);
 
   // 年化口径和 oldox 一致：复利公式，分母=月初市值+资金加权流入
-  const todayStr = now.toISOString().slice(0,10);
+  const todayStr = fmtLocalDate(now);
   function marketValueAt(h, date){
     const pos = positionAt(h, date);
     if(pos.shares<=0.01) return 0;
@@ -872,7 +872,7 @@ function renderCalendar(daily){
   const ym = calYear+'-'+String(calMonth+1).padStart(2,'0');
   const firstDay = new Date(calYear,calMonth,1).getDay();
   const dim = new Date(calYear,calMonth+1,0).getDate();
-  const todayStr = new Date().toISOString().slice(0,10);
+  const todayStr = fmtLocalDate(new Date());
   let html = ['日','一','二','三','四','五','六'].map(d=>`<div class="dow">${d}</div>`).join('');
   for(let i=0;i<firstDay;i++) html+='<div class="day empty"></div>';
   for(let d=1;d<=dim;d++){
@@ -947,7 +947,7 @@ function drawPnlChart(daily){
 
   // 计算每个 bucket 的年化（和概览同口径：复利+加权市值）
   const now = new Date();
-  const todayStr = now.toISOString().slice(0,10);
+  const todayStr = fmtLocalDate(now);
   function mvAt(h, date){
     const pos = positionAt(h, date);
     if(pos.shares<=0.01) return 0;
@@ -1105,7 +1105,7 @@ function renderHoldings(){
   document.getElementById('holdingPanel').innerHTML = html;
 
   // 已清仓
-  const today = new Date().toISOString().slice(0,10);
+  const today = fmtLocalDate(new Date());
   const closed = state.holdings.filter(h=>positionAt(h,today).shares<0.01);
   let ch = '';
   closed.forEach(h=>{
@@ -1241,7 +1241,7 @@ function renderQuick(){
   const d = new Date();
   do { d.setDate(d.getDate()-1); } while(d.getDay()===0 || d.getDay()===6);
   document.getElementById('qDate').value = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  const today = new Date().toISOString().slice(0,10);
+  const today = fmtLocalDate(new Date());
   const holdings = state.holdings.filter(h=>positionAt(h,today).shares>0.01);
   let html = '';
   holdings.forEach(h=>{
@@ -1376,7 +1376,7 @@ function saveRegCode(pid){
 function deleteProduct(id){
   const h = state.holdings.find(x=>x.id===id);
   if(!h) return;
-  const today = new Date().toISOString().slice(0,10);
+  const today = fmtLocalDate(new Date());
   const pos = positionAt(h, today);
   const holding = pos.shares > 0.01;
   const msg = holding
@@ -1398,7 +1398,7 @@ function deleteProduct(id){
   renderAll(); renderProductAdmin(); toast('已删除并同步云端');
 }
 function renderProductAdmin(){
-  const today = new Date().toISOString().slice(0,10);
+  const today = fmtLocalDate(new Date());
   let html = '<table class="data" style="table-layout:fixed">'
     +'<colgroup><col style="width:40%"><col style="width:16%"><col style="width:14%"><col style="width:12%"><col style="width:18%"></colgroup>'
     +'<thead><tr><th>产品</th><th>机构</th><th>份额</th><th>交易</th><th></th></tr></thead><tbody>';
@@ -1421,7 +1421,7 @@ function exportData(){
   const blob = new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'asset-ledger-'+new Date().toISOString().slice(0,10)+'.json'; a.click();
+  a.download = 'asset-ledger-'+fmtLocalDate(new Date())+'.json'; a.click();
 }
 document.getElementById('importFile').addEventListener('change', function(e){
   const f = e.target.files[0]; if(!f) return;
@@ -1786,7 +1786,7 @@ function savePlan(){
   const items = textToPlan(ta ? ta.value : '');
   if(!items.length){ toast('至少保留一条。格式：以 # 开头的一行是标题，下一行起是内容'); return; }
   const d = document.getElementById('planAsOf');
-  const asOf = (d && d.value) ? d.value : new Date().toISOString().slice(0,10);
+  const asOf = (d && d.value) ? d.value : fmtLocalDate(new Date());
   state.plan = {asOf: asOf, minSpan: aMinSpan(), items: items};
   saveMeta();
   renderAnalysis();
@@ -1940,7 +1940,7 @@ function renderQuotaPool(){
 function renderRedeemCalendar(){
   const el = document.getElementById('aCal');
   if(!el) return;
-  const today = new Date().toISOString().slice(0,10);
+  const today = fmtLocalDate(new Date());
   const hs = currentHoldings();
   const raw = [];
   hs.forEach(h=>{
@@ -2532,7 +2532,7 @@ function renderCalib(draft){
   let nv = 0;
   Object.entries(daily).forEach(([k,v])=>{ if(k.startsWith(y)) nv += v; });
   const calSum = d.accounts.reduce((s,a)=>s+(Number(a.amount)||0), 0);
-  const today = new Date().toISOString().slice(0,10);
+  const today = fmtLocalDate(new Date());
   const yOpts = Array.from(new Set([String(new Date().getFullYear()), y].concat(Object.keys((state.pnl||{}).years||{})))).sort();
   let h = '';
   h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">'
@@ -2591,8 +2591,7 @@ function renderCalib(draft){
       + '<input data-k="amount" data-i="'+i+'" inputmode="decimal" value="'+escAttr(a.amount)+'" placeholder="收益(元)" style="width:100px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
       + '<button class="btn sm ghost" onclick="delCalibRow('+i+')">删</button></div>'
       + '<div style="display:flex;gap:6px;margin-top:6px">'
-      + '<input data-k="from" data-i="'+i+'" value="'+escAttr(a.from)+'" placeholder="起" style="width:104px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
-      + '<input data-k="to" data-i="'+i+'" value="'+escAttr(a.to)+'" placeholder="止" style="width:104px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
+      + '<input data-k="from" data-i="'+i+'" value="'+escAttr(a.from)+'" placeholder="统计起日" style="width:104px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
       + '<input data-k="note" data-i="'+i+'" value="'+escAttr(a.note)+'" placeholder="说明" style="flex:1;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px"></div>'
       + '</div>';
   });
@@ -2653,7 +2652,7 @@ function clearCalib(){
 
 // init
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('zh-CN');
-document.getElementById('tDate').value = new Date().toISOString().slice(0,10);
+document.getElementById('tDate').value = fmtLocalDate(new Date());
 function renderAll(){ ensureMeta(); renderOverview(); renderHoldings(); renderTrades(); renderQuick(); renderAnalysis(); renderConfig(); initNavDel(); renderRegCodeList(); renderProductAdmin(); }
 document.querySelectorAll('#nav button').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
 renderOverview();
