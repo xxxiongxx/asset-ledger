@@ -1012,7 +1012,7 @@ function drawPnlChart(daily){
       const periodEnd = isCur ? todayStr : (y+'-12-31');
       const days = Math.max(1, Math.round((new Date(periodEnd)-new Date(yearStart))/86400000)+1);
       const den = yearDenominator(y, periodEnd);
-      const cal = calibSum(y, yearStart);
+      const cal = calibTotal(y, periodEnd, daily);
       const num = (cal!=null) ? cal : v;
       if(cal!=null) values[i] = Math.round(cal*100)/100;
       if(den.avg<=0) return null;
@@ -1025,8 +1025,15 @@ function drawPnlChart(daily){
   if(pnlView==='year'){
     const calKeys = keys.filter(k=>calibSum(k, k+'-01-01')!=null);
     if(calKeys.length){
-      const nvSum = calKeys.reduce((s,k)=>s+(Math.round((buckets[k]||0)*100)/100),0);
-      sumTxt += ' · 已按成交记录校准（净值法口径 '+sign(nvSum)+fmt(nvSum)+' 元）';
+      const ck = calKeys[calKeys.length-1];
+      const cut = calibCut(ck);
+      const base = Math.round(calibSum(ck, ck+'-01-01')*100)/100;
+      const pe = (ck === todayStr.slice(0,4)) ? todayStr : (ck+'-12-31');
+      const tail = Math.round((calibTotal(ck, pe, daily) - base)*100)/100;
+      const nvSum = Math.round((buckets[ck]||0)*100)/100;
+      sumTxt += ' · 已按成交记录校准（截 '+cut.slice(5)+' 前 '+fmt(base)+' 元'
+        + (Math.abs(tail)>0.005 ? ' + 之后净值 '+sign(tail)+fmt(tail)+' 元' : '')
+        + ' · 净值法口径 '+sign(nvSum)+fmt(nvSum)+' 元）';
     }
   }
   document.getElementById('pnlSummary').textContent = sumTxt;
@@ -1560,6 +1567,7 @@ const PNL_DEFAULT = { years: { '2026': {
   baseNote: '微众 2025-12 资产月报 1,150,603.56 + 腾讯理财通 10',
   avgMv: 1027929,
   avgNote: '转账表 230 笔反推的日均占用（净值法只覆盖 7-14 之后，逐日平均会失真）',
+  cutoff: '2026-12-10',
   accounts: [
     {name:'中国银行',   amount: 6937.15, from:'2026-01-01', to:'2026-12-10', note:'20 笔申赎逐笔对账'},
     {name:'微众银行',   amount: 5809.77, from:'2026-01-01', to:'2026-12-10', note:'资产月报 5,735.77（截 11/30）+ 12 月约 74'},
@@ -1580,6 +1588,25 @@ function calibSum(y, fromD){
     if(f >= fromD && isFinite(amt)){ s += amt; n++; }
   });
   return n ? s : null;
+}
+// 校准截止日：这之后的日子由净值法接管，避免同一段收益被算两遍
+function calibCut(y){
+  const c = pnlCfg(y) || {};
+  let cut = c.cutoff || '';
+  if(!cut) (c.accounts||[]).forEach(a=>{ if(a.to && a.to > cut) cut = a.to; });
+  return cut || '';
+}
+// 年视图分子：校准合计（截到 cutoff）+ cutoff 之后净值法的增量
+// 只有一个参数口径：校准值管到哪一天，之后归净值法，两边不重叠
+function calibTotal(y, periodEnd, daily){
+  const cal = calibSum(y, y+'-01-01');
+  if(cal==null) return null;
+  const cut = calibCut(y) || (y+'-12-31');
+  if(cut >= periodEnd) return Math.round(cal*100)/100;
+  const dd = daily || dailyTotalPnl();
+  let tail = 0;
+  Object.entries(dd).forEach(([d,v])=>{ if(d > cut && d <= periodEnd) tail += v; });
+  return Math.round((cal + tail)*100)/100;
 }
 // 年初基数：优先用手工值，否则取上年 12-31 的总市值（按最近一个净值日估算）
 function yearStartMv(y){
@@ -2514,6 +2541,7 @@ function draftFromCfg(y){
     baseNote: c.baseNote || '',
     avgMv: (c.avgMv!=null ? c.avgMv : ''),
     avgNote: c.avgNote || '',
+    cutoff: c.cutoff || '',
     accounts: (Array.isArray(c.accounts) ? c.accounts : []).map(a=>({
       name: a.name||'', amount: (a.amount!=null ? a.amount : ''),
       from: a.from || (y+'-01-01'), to: a.to || (y+'-12-31'), note: a.note||''
@@ -2530,6 +2558,8 @@ function collectCalib(){
   if(a) calibDraft.avgMv = a.value.trim();
   const an = document.getElementById('calibAvgNote');
   if(an) calibDraft.avgNote = an.value.trim();
+  const cu = document.getElementById('calibCutoff');
+  if(cu) calibDraft.cutoff = cu.value.trim();
   const body = document.getElementById('calibBody');
   if(body) body.querySelectorAll('input[data-k]').forEach(el=>{
     const i = Number(el.dataset.i), k = el.dataset.k;
@@ -2589,6 +2619,16 @@ function renderCalib(draft){
     + '当年 1 月 20 日前就有净值、且当年净值日满 30 天才走逐日平均，否则退回期初期末平均。</div>'
     + '</div>';
 
+  h += '<div style="background:#fafbfc;border-radius:8px;padding:10px;margin-bottom:14px">'
+    + '<div style="font-weight:600;margin-bottom:6px">校准截止日</div>'
+    + '<div style="display:flex;gap:6px;align-items:center">'
+    + '<input id="calibCutoff" value="'+escAttr(d.cutoff)+'" placeholder="2026-12-10" style="width:150px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+    + '</div>'
+    + '<div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.6">'
+    + '这之后的日子由<b>净值法自动累加</b>，你照常录净值就行。'
+    + '校准值算到哪一天，这里就填哪一天——两边重叠会把同一段收益算两遍。留空则取下面账户里最晚的日期。</div>'
+    + '</div>';
+
   h += '<div style="font-weight:600;margin-bottom:6px">账户权威收益'
     + '<span style="font-weight:400;color:var(--text2);font-size:12px"> · 填了就替代净值法</span></div>';
   if(!d.accounts.length){
@@ -2610,10 +2650,15 @@ function renderCalib(draft){
     + '<button class="btn sm" onclick="saveCalib()">保存</button>'
     + '<button class="btn sm ghost" onclick="clearCalib()">清空本年（回到净值法）</button></div>';
   const useAvg = (Number(d.avgMv) > 0) ? {src:'手工', avg:Number(d.avgMv)} : autoInfo;
+  const cutD = (d.cutoff||'').trim() || (d.accounts||[]).reduce((m,a)=>(a.to&&a.to>m)?a.to:m,'') || (y+'-12-31');
+  let tailSum = 0;
+  Object.entries(daily).forEach(([k,v])=>{ if(k>cutD && k<=today) tailSum += v; });
   h += '<div style="font-size:12px;color:var(--text2);background:#fafbfc;border-radius:8px;padding:10px;line-height:1.8">'
-    + '校准合计 <b>'+sign(calSum)+fmt(calSum)+' 元</b>　年初基数 <b>'+(Number(d.baseMv)>0 ? fmt(Number(d.baseMv)) : '自动')+'</b><br>'
+    + '校准合计 <b>'+sign(calSum)+fmt(calSum)+' 元</b>'+(calSum?('（截 '+cutD.slice(5)+'）'):'')
+    + (Math.abs(tailSum)>0.005 ? '　之后净值 <b>'+sign(tailSum)+fmt(tailSum)+' 元</b>' : '')
+    + '　年初基数 <b>'+(Number(d.baseMv)>0 ? fmt(Number(d.baseMv)) : '自动')+'</b><br>'
     + '期末市值 <b>'+fmt(totalMvOn(today))+'</b>　分母 <b>'+fmt(useAvg.avg)+'（'+useAvg.src+'）</b><br>'
-    + '年化 = 校准合计 ÷ 平均占用资金 ÷ 天数 × 365。</div>';
+    + '年化 = （校准合计 + 截止日之后净值）÷ 平均占用资金 ÷ 天数 × 365。</div>';
   document.getElementById('calibBody').innerHTML = h;
 }
 function addCalibRow(){
@@ -2635,6 +2680,7 @@ function saveCalib(){
     baseNote: d.baseNote||'',
     avgMv: (d.avgMv===''||d.avgMv==null) ? null : (Number(d.avgMv)||0),
     avgNote: d.avgNote||'',
+    cutoff: d.cutoff||'',
     accounts: d.accounts
       .filter(a=>a.name || Number(a.amount))
       .map(a=>({name:a.name||'', amount:Number(a.amount)||0, from:a.from||'', to:a.to||'', note:a.note||''}))
