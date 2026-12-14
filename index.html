@@ -1601,7 +1601,7 @@ function earliestNavDate(){
 }
 // 年化分母（年平均占用资金），三档兜底：
 //   1) 校准里手工填了 avgMv → 用它
-//   2) 全年都有净值（最早净值日 ≤ 当年 1-20）→ 逐日总市值平均（零录入，最准）
+//   2) 当年 1 月 20 日前已有净值、且当年净值日 ≥30 个 → 逐日总市值平均（零录入，最准）
 //   3) 否则退回 (年初 + 期末) ÷ 2
 function yearDenominator(y, periodEnd){
   const cfg = pnlCfg(y);
@@ -1611,18 +1611,17 @@ function yearDenominator(y, periodEnd){
     const m = Number(cfg.avgMv);
     if(isFinite(m) && m>0) return {avg:m, v0, v1, src:'手工'};
   }
-  const en = earliestNavDate();
-  if(en && en <= (Number(y)+'-01-20')){
-    const set = new Set();
-    Object.keys(state.dailyNav||{}).forEach(pid=>{
-      Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=periodEnd) set.add(d); });
-    });
-    const ds = Array.from(set).sort();
-    if(ds.length >= 30){
-      let s = 0;
-      ds.forEach(d=>{ s += totalMvOn(d); });
-      return {avg:s/ds.length, v0, v1, src:'逐日平均'};
-    }
+  // 必须用「当年自己的」净值日判断，不能看全局最早净值日——
+  // 否则哪年从年中才开始录，也会被判成全年都有净值，分母低估、年化虚高。
+  const set = new Set();
+  Object.keys(state.dailyNav||{}).forEach(pid=>{
+    Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=periodEnd) set.add(d); });
+  });
+  const ds = Array.from(set).sort();
+  if(ds.length >= 30 && ds[0] <= (Number(y)+'-01-20')){
+    let s = 0;
+    ds.forEach(d=>{ s += totalMvOn(d); });
+    return {avg:s/ds.length, v0, v1, src:'逐日平均'};
   }
   return {avg:(v0+v1)/2, v0, v1, src:'期初期末平均'};
 }
@@ -2566,17 +2565,14 @@ function renderCalib(draft){
     + '</div>';
 
   const autoInfo = (function(){
-    const en = earliestNavDate();
-    if(en && en <= (Number(y)+'-01-20')){
-      const set = new Set();
-      Object.keys(state.dailyNav||{}).forEach(pid=>{
-        Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=today) set.add(d); });
-      });
-      const ds = Array.from(set).sort();
-      if(ds.length >= 30){
-        let s = 0; ds.forEach(d=>{ s += totalMvOn(d); });
-        return {src:'逐日平均', avg:s/ds.length};
-      }
+    const set = new Set();
+    Object.keys(state.dailyNav||{}).forEach(pid=>{
+      Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=today) set.add(d); });
+    });
+    const ds = Array.from(set).sort();
+    if(ds.length >= 30 && ds[0] <= (Number(y)+'-01-20')){
+      let s = 0; ds.forEach(d=>{ s += totalMvOn(d); });
+      return {src:'逐日平均', avg:s/ds.length};
     }
     const v0 = yearStartMv(y), v1 = totalMvOn(today);
     return {src:'期初期末平均', avg:(v0+v1)/2};
@@ -2590,7 +2586,7 @@ function renderCalib(draft){
     + '<input id="calibAvgNote" value="'+escAttr(d.avgNote)+'" placeholder="这个数怎么来的" style="width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
     + '<div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.6">'
     + '留空时的自动口径：<b>'+autoInfo.src+' '+fmt(autoInfo.avg)+'</b>。'
-    + '全年都有净值（最早净值日 ≤ 1 月 20 日）才走逐日平均，否则退回期初期末平均。</div>'
+    + '当年 1 月 20 日前就有净值、且当年净值日满 30 天才走逐日平均，否则退回期初期末平均。</div>'
     + '</div>';
 
   h += '<div style="font-weight:600;margin-bottom:6px">账户权威收益'
