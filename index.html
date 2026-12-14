@@ -714,19 +714,33 @@ function currentHoldings(){
       if(idx>0) prevNav = state.dailyNav[h.productId][dates[idx-1]];
     }
     const amount = pos.shares*(ln?ln.nav:0);
-    const dayPnl = prevNav ? pos.shares*(ln.nav-prevNav) : 0;
+    const dayPnl = ln ? productDayPnl(h, ln.date) : 0;
     const holdPnl = amount - pos.cost;
-    // 加权平均持有天数：每笔买入金额 × 该笔持有天数 / 总买入金额
+    // 加权平均持有天数：只算「还持有」的那部分买入金额
+    // 已赎回的旧账按份额比例从各笔买入里扣掉；否则清仓再买回来，天数会被拉到一整年
     let holdDays=0;
     if(ln && pos.cost>0){
-      let weightedDays=0;
-      h.trades.filter(t=>t.type==='buy'&&t.status==='confirmed').forEach(t=>{
-        const td = t.date||t.confirmDate;
-        if(!td) return;
-        const days = Math.max(1, Math.round((new Date(ln.date)-new Date(td))/86400000));
-        weightedDays += (t.amount||0) * days;
-      });
-      holdDays = weightedDays / pos.cost;
+      const lots=[];
+      h.trades.filter(t=>t.status==='confirmed')
+        .sort((a,b)=>(a.date||a.confirmDate||'').localeCompare(b.date||b.confirmDate||''))
+        .forEach(t=>{
+          const td = t.date||t.confirmDate; if(!td) return;
+          const sh = Number(t.shares)||0; if(sh<=0) return;
+          if(t.type==='buy'){ lots.push({sh, amt:Number(t.amount)||0, day:td}); return; }
+          const tot = lots.reduce((s,l)=>s+l.sh,0);
+          if(tot<=0) return;
+          const keep = Math.max(0, tot-sh)/tot;
+          lots.forEach(l=>{ l.sh*=keep; l.amt*=keep; });
+        });
+      const amtSum = lots.reduce((s,l)=>s+l.amt,0);
+      if(amtSum>0){
+        let w=0;
+        lots.forEach(l=>{
+          const days = Math.max(1, Math.round((new Date(ln.date)-new Date(l.day))/86400000));
+          w += l.amt*days;
+        });
+        holdDays = w/amtSum;
+      }
     }
     let annual = (pos.cost>0&&holdDays>0) ? holdPnl/pos.cost/holdDays*365*100 : 0;
     const wanshou = amount>0 ? dayPnl/amount*10000 : 0;
@@ -998,7 +1012,7 @@ function drawPnlChart(daily){
       const periodEnd = isCur ? todayStr : (y+'-12-31');
       const days = Math.max(1, Math.round((new Date(periodEnd)-new Date(yearStart))/86400000)+1);
       const den = yearDenominator(y, periodEnd);
-      const cal = calibSum(y, yearStart);
+      const cal = calibTotal(y, periodEnd, daily);
       const num = (cal!=null) ? cal : v;
       if(cal!=null) values[i] = Math.round(cal*100)/100;
       if(den.avg<=0) return null;
@@ -1011,8 +1025,15 @@ function drawPnlChart(daily){
   if(pnlView==='year'){
     const calKeys = keys.filter(k=>calibSum(k, k+'-01-01')!=null);
     if(calKeys.length){
-      const nvSum = calKeys.reduce((s,k)=>s+(Math.round((buckets[k]||0)*100)/100),0);
-      sumTxt += ' · 已按成交记录校准（净值法口径 '+sign(nvSum)+fmt(nvSum)+' 元）';
+      const ck = calKeys[calKeys.length-1];
+      const cut = calibCut(ck);
+      const base = Math.round(calibSum(ck, ck+'-01-01')*100)/100;
+      const pe = (ck === todayStr.slice(0,4)) ? todayStr : (ck+'-12-31');
+      const tail = Math.round((calibTotal(ck, pe, daily) - base)*100)/100;
+      const nvSum = Math.round((buckets[ck]||0)*100)/100;
+      sumTxt += ' · 已按成交记录校准（截 '+cut.slice(5)+' 前 '+fmt(base)+' 元'
+        + (Math.abs(tail)>0.005 ? ' + 之后净值 '+sign(tail)+fmt(tail)+' 元' : '')
+        + ' · 净值法口径 '+sign(nvSum)+fmt(nvSum)+' 元）';
     }
   }
   document.getElementById('pnlSummary').textContent = sumTxt;
@@ -1519,23 +1540,29 @@ const META_SEED = {
 // 调仓预案：文案存 ledger_meta.data.plan + 本地，页面内可编辑，改文案不用重新发布。
 // minSpan = 年化口径门槛：净值序列跨度不足这么多天的品种，只报「持有期累计」，不做年化外推。
 const PLAN_DEFAULT = {
-  asOf: '2026-12-07',
+  asOf: '2026-12-14',
   minSpan: 90,
   items: [
-    ['稳富中短久期7天2A — 分三批迁出',
-     '净值回到 1.0149 / 1.0155 / 1.0160 各走 1/3；到 2027-01-31 仍没等到，无条件清最后一批。当前市值与占比看上方结论条，本预案不写死数字。'],
+    ['稳富增强全球配置14天3A — 12/15 提交赎回，全清',
+     '152,754 全部赎回，T+1 确认到账。90 日年化 0.19%、近 30 日 −1.11%，不留底仓。到账后按下面「换仓落地」买回，别趴活期。'],
+    ['换仓落地 — 12/16 先买、12/17 补齐、12/18 核对',
+     '12/16 买 打新90天2号A 30,000 + ESG14天A 23,590（当天在售、额度正常）；12/17 买 优嘉14天A 40,000 + ESG14天2号A 40,000 + 全球配置7天2号A 19,164。哪笔没买满用 ESG14天A 补足。12/18 核对完，本条与上面 818 那条一起删掉。'],
+    ['稳富中短久期7天2A — 三档线，钱回承接池不是降仓',
+     '净值触及 1.0149 卖 6 万、1.0155 再卖 4 万、1.0160 再卖 4 万，卖完剩约 12.4%，对齐 13% 目标；到 2027-01-31 仍未走完就无条件执行剩余部分。单只 26.9% 已过 25% 红线，第一档触线即做，不等更高价。卖出当天买回纯固收（承接容器优先交银3号），否则纯固收跌破 70%。12/15 可能与 818 赎回同日，两笔钱分开记。'],
     ['承接池 — 先查额度，再谈收益',
-     '惠农鸿运、稳富纯债30天已无份额可申购，不可当承接容器。其余按「还有额度」筛：优嘉1月A、交银·稳享灵动慧利日申周赎3号、宁欣89号（刚进仓，暂不动）。额度状态见「承接池」折叠区逐只标注。'],
-    ['华夏稳鑫80天C — 到期自然退出，不用再操作',
-     '已设「到期赎回」，窗口 2027-01-11（周一），到期自动赎回、不收赎回费。'],
-    ['华夏30天滚动C — 12-21 当天必须手动赎',
-     '未设到期赎回，默认滚入下一期；窗口 2026-12-21（周一）当天手动点赎回，错过要等 2027-01-19。当天看最近一个完整周期：负的或接近 0 就走。'],
+     '惠农鸿运7天3号、稳富纯债30天A 已无份额可申购，不可当承接容器；交银·稳享灵动慧利日申周赎3号（目标 15.3%）、优嘉1月A、优嘉14天A、宁欣89号、灵动慧利24号、全球配置7天2号A 额度正常。额度见「承接池」折叠区逐只标注，买入以手机银行实际能下单为准。'],
+    ['招睿添利7天16号 — 2万留池不还，继续算现金桶',
+     '12/11 买入的 20,000 原计划还回浦发 11,000 + 工行 9,000，现留池：体系外活期约 5,000、本月信用卡约 1,500、12/31 工资到账，流动性够。总额固定 969,359，不再有 949,359 的情形；原「从纯固收卖 1.94 万回现金」取消。不转纯固收桶——转了现金桶掉到 7.80%，反而要真去卖纯固收。'],
+    ['华夏稳鑫80天C — 到期自动退出，不用操作',
+     '已设「到期赎回」，窗口 2027-01-11（周一），到期自动赎回、不收赎回费。近 30 日 −0.57%、30 日回撤 −0.74%，到期就走，不续。'],
+    ['华夏30天滚动C — 12/21 15:00 前必须手动赎',
+     '未设到期赎回，默认滚下一期到 2027-01-19。12/21 的 10:15 与 13:40 已有两次提醒。近 30 日 −0.30%、22 个交易日 13 天在跌，判红不续。赎回后 4,980 回现金，现金 10.37%、纯固收 69.63%，仍在 1 个百分点内，不用补。'],
     ['匠心灵动14天9期 — 只守不扩',
-     '作稳定底仓：不加仓、不扩大占比。'],
+     '作稳定底仓：不加仓、不扩大占比。现 21.0%，已在 20–25% 黄区，再往上就是红线。'],
     ['排序口径 — 定死',
      '只看「近3月年化 + 90日下跌日占比」两项，不看 7 日年化；先确认额度，再比收益。净值序列不足 90 天的品种只认「持有期累计」，不认年化。'],
     ['净值自检 — 动手前先看这一步',
-     '最新净值日期不是今天、或点数比昨天少，先当数据没同步查（看标题旁「已载入 N 个点」和日报比对），别在脏数据上做调仓决策。']
+     '最新净值日期不是上一交易日、或点数比昨天少，先当数据没同步查（看标题旁「已载入 N 个点」和日报比对），别在脏数据上做调仓决策。']
   ]
 };
 // 收益校准：账户级权威收益。存 ledger_meta.data.pnl，跟 plan 一样云端同步、多设备一致。
@@ -1546,6 +1573,7 @@ const PNL_DEFAULT = { years: { '2026': {
   baseNote: '微众 2025-12 资产月报 1,150,603.56 + 腾讯理财通 10',
   avgMv: 1027929,
   avgNote: '转账表 230 笔反推的日均占用（净值法只覆盖 7-14 之后，逐日平均会失真）',
+  cutoff: '2026-12-10',
   accounts: [
     {name:'中国银行',   amount: 6937.15, from:'2026-01-01', to:'2026-12-10', note:'20 笔申赎逐笔对账'},
     {name:'微众银行',   amount: 5809.77, from:'2026-01-01', to:'2026-12-10', note:'资产月报 5,735.77（截 11/30）+ 12 月约 74'},
@@ -1567,6 +1595,25 @@ function calibSum(y, fromD){
   });
   return n ? s : null;
 }
+// 校准截止日：这之后的日子由净值法接管，避免同一段收益被算两遍
+function calibCut(y){
+  const c = pnlCfg(y) || {};
+  let cut = c.cutoff || '';
+  if(!cut) (c.accounts||[]).forEach(a=>{ if(a.to && a.to > cut) cut = a.to; });
+  return cut || '';
+}
+// 年视图分子：校准合计（截到 cutoff）+ cutoff 之后净值法的增量
+// 只有一个参数口径：校准值管到哪一天，之后归净值法，两边不重叠
+function calibTotal(y, periodEnd, daily){
+  const cal = calibSum(y, y+'-01-01');
+  if(cal==null) return null;
+  const cut = calibCut(y) || (y+'-12-31');
+  if(cut >= periodEnd) return Math.round(cal*100)/100;
+  const dd = daily || dailyTotalPnl();
+  let tail = 0;
+  Object.entries(dd).forEach(([d,v])=>{ if(d > cut && d <= periodEnd) tail += v; });
+  return Math.round((cal + tail)*100)/100;
+}
 // 年初基数：优先用手工值，否则取上年 12-31 的总市值（按最近一个净值日估算）
 function yearStartMv(y){
   const c = pnlCfg(y);
@@ -1587,7 +1634,7 @@ function earliestNavDate(){
 }
 // 年化分母（年平均占用资金），三档兜底：
 //   1) 校准里手工填了 avgMv → 用它
-//   2) 全年都有净值（最早净值日 ≤ 当年 1-20）→ 逐日总市值平均（零录入，最准）
+//   2) 当年 1 月 20 日前已有净值、且当年净值日 ≥30 个 → 逐日总市值平均（零录入，最准）
 //   3) 否则退回 (年初 + 期末) ÷ 2
 function yearDenominator(y, periodEnd){
   const cfg = pnlCfg(y);
@@ -1597,18 +1644,17 @@ function yearDenominator(y, periodEnd){
     const m = Number(cfg.avgMv);
     if(isFinite(m) && m>0) return {avg:m, v0, v1, src:'手工'};
   }
-  const en = earliestNavDate();
-  if(en && en <= (Number(y)+'-01-20')){
-    const set = new Set();
-    Object.keys(state.dailyNav||{}).forEach(pid=>{
-      Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=periodEnd) set.add(d); });
-    });
-    const ds = Array.from(set).sort();
-    if(ds.length >= 30){
-      let s = 0;
-      ds.forEach(d=>{ s += totalMvOn(d); });
-      return {avg:s/ds.length, v0, v1, src:'逐日平均'};
-    }
+  // 必须用「当年自己的」净值日判断，不能看全局最早净值日——
+  // 否则哪年从年中才开始录，也会被判成全年都有净值，分母低估、年化虚高。
+  const set = new Set();
+  Object.keys(state.dailyNav||{}).forEach(pid=>{
+    Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=periodEnd) set.add(d); });
+  });
+  const ds = Array.from(set).sort();
+  if(ds.length >= 30 && ds[0] <= (Number(y)+'-01-20')){
+    let s = 0;
+    ds.forEach(d=>{ s += totalMvOn(d); });
+    return {avg:s/ds.length, v0, v1, src:'逐日平均'};
   }
   return {avg:(v0+v1)/2, v0, v1, src:'期初期末平均'};
 }
@@ -2501,6 +2547,7 @@ function draftFromCfg(y){
     baseNote: c.baseNote || '',
     avgMv: (c.avgMv!=null ? c.avgMv : ''),
     avgNote: c.avgNote || '',
+    cutoff: c.cutoff || '',
     accounts: (Array.isArray(c.accounts) ? c.accounts : []).map(a=>({
       name: a.name||'', amount: (a.amount!=null ? a.amount : ''),
       from: a.from || (y+'-01-01'), to: a.to || (y+'-12-31'), note: a.note||''
@@ -2517,6 +2564,8 @@ function collectCalib(){
   if(a) calibDraft.avgMv = a.value.trim();
   const an = document.getElementById('calibAvgNote');
   if(an) calibDraft.avgNote = an.value.trim();
+  const cu = document.getElementById('calibCutoff');
+  if(cu) calibDraft.cutoff = cu.value.trim();
   const body = document.getElementById('calibBody');
   if(body) body.querySelectorAll('input[data-k]').forEach(el=>{
     const i = Number(el.dataset.i), k = el.dataset.k;
@@ -2552,17 +2601,14 @@ function renderCalib(draft){
     + '</div>';
 
   const autoInfo = (function(){
-    const en = earliestNavDate();
-    if(en && en <= (Number(y)+'-01-20')){
-      const set = new Set();
-      Object.keys(state.dailyNav||{}).forEach(pid=>{
-        Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=today) set.add(d); });
-      });
-      const ds = Array.from(set).sort();
-      if(ds.length >= 30){
-        let s = 0; ds.forEach(d=>{ s += totalMvOn(d); });
-        return {src:'逐日平均', avg:s/ds.length};
-      }
+    const set = new Set();
+    Object.keys(state.dailyNav||{}).forEach(pid=>{
+      Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ if(d>=y+'-01-01' && d<=today) set.add(d); });
+    });
+    const ds = Array.from(set).sort();
+    if(ds.length >= 30 && ds[0] <= (Number(y)+'-01-20')){
+      let s = 0; ds.forEach(d=>{ s += totalMvOn(d); });
+      return {src:'逐日平均', avg:s/ds.length};
     }
     const v0 = yearStartMv(y), v1 = totalMvOn(today);
     return {src:'期初期末平均', avg:(v0+v1)/2};
@@ -2576,7 +2622,17 @@ function renderCalib(draft){
     + '<input id="calibAvgNote" value="'+escAttr(d.avgNote)+'" placeholder="这个数怎么来的" style="width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
     + '<div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.6">'
     + '留空时的自动口径：<b>'+autoInfo.src+' '+fmt(autoInfo.avg)+'</b>。'
-    + '全年都有净值（最早净值日 ≤ 1 月 20 日）才走逐日平均，否则退回期初期末平均。</div>'
+    + '当年 1 月 20 日前就有净值、且当年净值日满 30 天才走逐日平均，否则退回期初期末平均。</div>'
+    + '</div>';
+
+  h += '<div style="background:#fafbfc;border-radius:8px;padding:10px;margin-bottom:14px">'
+    + '<div style="font-weight:600;margin-bottom:6px">校准截止日</div>'
+    + '<div style="display:flex;gap:6px;align-items:center">'
+    + '<input id="calibCutoff" value="'+escAttr(d.cutoff)+'" placeholder="2026-12-10" style="width:150px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px">'
+    + '</div>'
+    + '<div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.6">'
+    + '这之后的日子由<b>净值法自动累加</b>，你照常录净值就行。'
+    + '校准值算到哪一天，这里就填哪一天——两边重叠会把同一段收益算两遍。留空则取下面账户里最晚的日期。</div>'
     + '</div>';
 
   h += '<div style="font-weight:600;margin-bottom:6px">账户权威收益'
@@ -2600,10 +2656,15 @@ function renderCalib(draft){
     + '<button class="btn sm" onclick="saveCalib()">保存</button>'
     + '<button class="btn sm ghost" onclick="clearCalib()">清空本年（回到净值法）</button></div>';
   const useAvg = (Number(d.avgMv) > 0) ? {src:'手工', avg:Number(d.avgMv)} : autoInfo;
+  const cutD = (d.cutoff||'').trim() || (d.accounts||[]).reduce((m,a)=>(a.to&&a.to>m)?a.to:m,'') || (y+'-12-31');
+  let tailSum = 0;
+  Object.entries(daily).forEach(([k,v])=>{ if(k>cutD && k<=today) tailSum += v; });
   h += '<div style="font-size:12px;color:var(--text2);background:#fafbfc;border-radius:8px;padding:10px;line-height:1.8">'
-    + '校准合计 <b>'+sign(calSum)+fmt(calSum)+' 元</b>　年初基数 <b>'+(Number(d.baseMv)>0 ? fmt(Number(d.baseMv)) : '自动')+'</b><br>'
+    + '校准合计 <b>'+sign(calSum)+fmt(calSum)+' 元</b>'+(calSum?('（截 '+cutD.slice(5)+'）'):'')
+    + (Math.abs(tailSum)>0.005 ? '　之后净值 <b>'+sign(tailSum)+fmt(tailSum)+' 元</b>' : '')
+    + '　年初基数 <b>'+(Number(d.baseMv)>0 ? fmt(Number(d.baseMv)) : '自动')+'</b><br>'
     + '期末市值 <b>'+fmt(totalMvOn(today))+'</b>　分母 <b>'+fmt(useAvg.avg)+'（'+useAvg.src+'）</b><br>'
-    + '年化 = 校准合计 ÷ 平均占用资金 ÷ 天数 × 365。</div>';
+    + '年化 = （校准合计 + 截止日之后净值）÷ 平均占用资金 ÷ 天数 × 365。</div>';
   document.getElementById('calibBody').innerHTML = h;
 }
 function addCalibRow(){
@@ -2625,6 +2686,7 @@ function saveCalib(){
     baseNote: d.baseNote||'',
     avgMv: (d.avgMv===''||d.avgMv==null) ? null : (Number(d.avgMv)||0),
     avgNote: d.avgNote||'',
+    cutoff: d.cutoff||'',
     accounts: d.accounts
       .filter(a=>a.name || Number(a.amount))
       .map(a=>({name:a.name||'', amount:Number(a.amount)||0, from:a.from||'', to:a.to||'', note:a.note||''}))
