@@ -714,19 +714,33 @@ function currentHoldings(){
       if(idx>0) prevNav = state.dailyNav[h.productId][dates[idx-1]];
     }
     const amount = pos.shares*(ln?ln.nav:0);
-    const dayPnl = prevNav ? pos.shares*(ln.nav-prevNav) : 0;
+    const dayPnl = ln ? productDayPnl(h, ln.date) : 0;
     const holdPnl = amount - pos.cost;
-    // 加权平均持有天数：每笔买入金额 × 该笔持有天数 / 总买入金额
+    // 加权平均持有天数：只算「还持有」的那部分买入金额
+    // 已赎回的旧账按份额比例从各笔买入里扣掉；否则清仓再买回来，天数会被拉到一整年
     let holdDays=0;
     if(ln && pos.cost>0){
-      let weightedDays=0;
-      h.trades.filter(t=>t.type==='buy'&&t.status==='confirmed').forEach(t=>{
-        const td = t.date||t.confirmDate;
-        if(!td) return;
-        const days = Math.max(1, Math.round((new Date(ln.date)-new Date(td))/86400000));
-        weightedDays += (t.amount||0) * days;
-      });
-      holdDays = weightedDays / pos.cost;
+      const lots=[];
+      h.trades.filter(t=>t.status==='confirmed')
+        .sort((a,b)=>(a.date||a.confirmDate||'').localeCompare(b.date||b.confirmDate||''))
+        .forEach(t=>{
+          const td = t.date||t.confirmDate; if(!td) return;
+          const sh = Number(t.shares)||0; if(sh<=0) return;
+          if(t.type==='buy'){ lots.push({sh, amt:Number(t.amount)||0, day:td}); return; }
+          const tot = lots.reduce((s,l)=>s+l.sh,0);
+          if(tot<=0) return;
+          const keep = Math.max(0, tot-sh)/tot;
+          lots.forEach(l=>{ l.sh*=keep; l.amt*=keep; });
+        });
+      const amtSum = lots.reduce((s,l)=>s+l.amt,0);
+      if(amtSum>0){
+        let w=0;
+        lots.forEach(l=>{
+          const days = Math.max(1, Math.round((new Date(ln.date)-new Date(l.day))/86400000));
+          w += l.amt*days;
+        });
+        holdDays = w/amtSum;
+      }
     }
     let annual = (pos.cost>0&&holdDays>0) ? holdPnl/pos.cost/holdDays*365*100 : 0;
     const wanshou = amount>0 ? dayPnl/amount*10000 : 0;
