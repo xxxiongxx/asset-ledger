@@ -436,11 +436,13 @@ function loadState(){
   return JSON.parse(JSON.stringify(INITIAL));
 }
 // 分页拉全表：PostgREST 默认单次最多返回 1000 行，必须翻页，否则净值会被静默截断
-async function fetchAllRows(table, select, onUnauthorized){
+// 必须带 orderBy：不带排序时分页边界不稳定，两页之间行会挪位，导致重复读+漏读
+async function fetchAllRows(table, select, onUnauthorized, orderBy){
   const limit = 1000;
   const acc = [];
+  const ord = orderBy ? ("&order=" + orderBy) : "";
   for(let off=0; off<200000; off+=limit){
-    const res = await fetch(SUPABASE_URL + "/rest/v1/" + table + "?" + select + "&limit=" + limit + "&offset=" + off, {headers: SB_AUTH_HEADERS()});
+    const res = await fetch(SUPABASE_URL + "/rest/v1/" + table + "?" + select + ord + "&limit=" + limit + "&offset=" + off, {headers: SB_AUTH_HEADERS()});
     if(res.status === 401){ if(onUnauthorized) onUnauthorized(); throw new Error(table + ' 401'); }
     if(!res.ok) throw new Error(table + ' HTTP ' + res.status);
     const rows = await res.json();
@@ -450,11 +452,90 @@ async function fetchAllRows(table, select, onUnauthorized){
   }
   return acc;
 }
+// ====== 同步层：只写改动 + 批量打包（原来的写法是"一行一个请求"，1100 多条，发一半页面被关就全丢） ======
+const SYNC_CHUNK = 200;
+let syncChain = Promise.resolve();
+let syncPending = 0;          // 还没回执的批次数，用于关闭页面时拦截
+let cloudLoaded = false;      // 云端首次加载成功后才允许回写，避免拿旧的本地数据把云端改坏
+let warnedOffline = false;    // 离线时只提醒一次，不刷屏
+let lastSyncedNav = {};       // 云端已知的净值：pid -> date -> nav
+let lastSyncedHoldings = {};  // 云端已知的持仓：id -> JSON 串
+
+function holdRow(h){
+  return {id:h.id, product_id:h.productId, product_name:h.productName,
+          agency_name:h.agencyName, sales_code:h.salesCode||null,
+          reg_code:h.regCode||null, trades:h.trades||[]};
+}
+function navSnapshot(){
+  const s={};
+  Object.keys(state.dailyNav||{}).forEach(pid=>{ s[pid]={};
+    Object.keys(state.dailyNav[pid]||{}).forEach(d=>{ s[pid][d]=Number(state.dailyNav[pid][d]); }); });
+  return s;
+}
+function holdSnapshot(){
+  const s={}; state.holdings.forEach(h=>{ s[h.id]=JSON.stringify(holdRow(h)); }); return s;
+}
+function diffNavRows(){
+  const out=[];
+  Object.keys(state.dailyNav||{}).forEach(pid=>{
+    const cur=state.dailyNav[pid]||{}, old=lastSyncedNav[pid]||{};
+    Object.keys(cur).forEach(d=>{
+      const v=Number(cur[d]);
+      if(!isFinite(v)||v<=0) return;
+      if(old[d]!==v) out.push({product_id:pid, nav_date:d, nav:v});
+    });
+  });
+  return out;
+}
+function diffHoldRows(){
+  const out=[];
+  state.holdings.forEach(h=>{ if(lastSyncedHoldings[h.id]!==JSON.stringify(holdRow(h))) out.push(holdRow(h)); });
+  return out;
+}
+function chunk(arr,n){ const r=[]; for(let i=0;i<arr.length;i+=n) r.push(arr.slice(i,i+n)); return r; }
+
 function save(){
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
-  syncToSupabase();
+  if(!cloudLoaded && !warnedOffline){ warnedOffline = true; toast('云端还没连上，这次改动只存在本机，连上后会自动补写'); }
+  queueSync();
 }
-// 从Supabase加载数据（云端为唯一真相：完全替换本地，云端为空则本地也清空）
+function queueSync(){
+  if(!sbReady || !cloudLoaded) return syncChain;
+  syncChain = syncChain.then(()=>doSync()).catch(()=>{});
+  return syncChain;
+}
+function flushSync(){ return queueSync(); }   // 等当前所有写入回执
+async function doSync(){
+  if(!cloudLoaded) return;
+  const navRows  = diffNavRows();
+  const holdRows = diffHoldRows();
+  if(!navRows.length && !holdRows.length) return;
+  const parts = [];
+  chunk(holdRows, SYNC_CHUNK).forEach(p=>parts.push({table:'holdings',  conflict:'id', rows:p}));
+  chunk(navRows,  SYNC_CHUNK).forEach(p=>parts.push({table:'daily_nav', conflict:'product_id,nav_date', rows:p}));
+  syncPending += parts.length;
+  let failed = 0;
+  await Promise.all(parts.map(part =>
+    fetch(SUPABASE_URL + "/rest/v1/" + part.table + "?on_conflict=" + part.conflict, {
+      method:"POST",
+      headers:{...SB_AUTH_HEADERS(), "Prefer":"resolution=merge-duplicates,return=minimal"},
+      body: JSON.stringify(part.rows)
+    }).then(r=>{ if(!r.ok) failed += part.rows.length; })
+      .catch(()=>{ failed += part.rows.length; })
+      .finally(()=>{ syncPending--; })
+  ));
+  if(failed){
+    toast('有 '+failed+' 条没写进云端（可能登录过期），本地已留底，重新登录后再点一次保存会自动重试');
+    return;                          // 不更新快照 → 这些行下次保存会重新发
+  }
+  navRows.forEach(r=>{ if(!lastSyncedNav[r.product_id]) lastSyncedNav[r.product_id]={}; lastSyncedNav[r.product_id][r.nav_date]=r.nav; });
+  holdRows.forEach(r=>{ lastSyncedHoldings[r.id]=JSON.stringify(r); });
+}
+function syncToSupabase(){ return queueSync(); }   // 兼容旧调用
+window.addEventListener('beforeunload', function(e){
+  if(syncPending>0){ e.preventDefault(); e.returnValue='还有 '+syncPending+' 批写入没完成，现在关掉会丢数据'; return e.returnValue; }
+});
+// 从Supabase加载数据（云端为准，但云端缺、本地有的净值会保留并提示，不再静默丢弃）
 async function loadFromSupabase(){
   try {
     const onAuth = () => {
@@ -463,8 +544,10 @@ async function loadFromSupabase(){
       document.getElementById('loginPage').style.display = '';
       document.getElementById('mainApp').style.display = 'none';
     };
-    const hData = await fetchAllRows('holdings', 'select=*', onAuth);
-    const nData = await fetchAllRows('daily_nav', 'select=*', onAuth);
+    // 必须带排序：不带排序时分页边界会漂，行会被重复读、同时漏读
+    const hData = await fetchAllRows('holdings', 'select=*', onAuth, 'id.asc');
+    const nData = await fetchAllRows('daily_nav', 'select=*', onAuth, 'product_id.asc,nav_date.asc');
+    sbReady = true;
 
     // 两次请求都成功后才动本地数据，避免半途失败把本地清空
     if(Array.isArray(hData)){
@@ -475,51 +558,36 @@ async function loadFromSupabase(){
       }));
     }
     if(Array.isArray(nData)){
-      const fresh = {};
+      const cloud = {};
       nData.forEach(r => {
-        if(!fresh[r.product_id]) fresh[r.product_id] = {};
-        fresh[r.product_id][r.nav_date] = parseFloat(r.nav);
+        if(!cloud[r.product_id]) cloud[r.product_id] = {};
+        cloud[r.product_id][r.nav_date] = parseFloat(r.nav);
+      });
+      const local = state.dailyNav || {};
+      const fresh = {};
+      Object.keys(cloud).forEach(pid => { fresh[pid] = Object.assign({}, cloud[pid]); });
+      let rescued = 0;
+      Object.keys(local).forEach(pid => {
+        Object.keys(local[pid]||{}).forEach(d => {
+          if(!fresh[pid]) fresh[pid] = {};
+          if(fresh[pid][d] === undefined){ fresh[pid][d] = local[pid][d]; rescued++; }
+        });
       });
       state.dailyNav = fresh;
+      lastSyncedNav = cloud;              // 以云端为基准，救回来的那些算"未同步"，会自动补写
+      lastSyncedHoldings = holdSnapshot();
+      cloudLoaded = true;
+      if(rescued){
+        toast('云端比本地少 '+rescued+' 条净值，已保留本地副本，正在补写回云端');
+        queueSync();
+      }
+    } else {
+      cloudLoaded = true;
     }
-    sbReady = true;
     await loadMeta();
     localStorage.setItem(STORE_KEY, JSON.stringify(state));
     renderAll();
-  } catch(e) { console.warn('Supabase加载失败，用本地数据', e); toast('云端拉取失败，暂用本地数据'); }
-}
-// 同步到Supabase
-function syncToSupabase(){
-  if(!sbReady) return;
-  let pending = 0, done = 0, failed = 0;
-  const checkDone = (r) => {
-    if(r && r.ok === false){ failed++; }
-    if(++done === pending && failed) toast('有 '+failed+' 条没写进云端（登录可能过期），刷新后这些会消失，请重新登录再改');
-  };
-  const checkFail = () => { failed++; if(++done === pending){ toast('同步失败，检查网络'); } };
-  // 同步holdings
-  state.holdings.forEach(h => {
-    pending++;
-    fetch(SUPABASE_URL + "/rest/v1/holdings?on_conflict=id", {
-      method: "POST", headers: {...SB_AUTH_HEADERS(), "Prefer": "resolution=merge-duplicates"},
-      body: JSON.stringify({
-        id: h.id, product_id: h.productId, product_name: h.productName,
-        agency_name: h.agencyName, sales_code: h.salesCode, reg_code: h.regCode,
-        trades: h.trades
-      })
-    }).then(checkDone).catch(checkFail);
-  });
-  // 同步dailyNav
-  Object.keys(state.dailyNav).forEach(pid => {
-    Object.keys(state.dailyNav[pid]).forEach(date => {
-      const nav = state.dailyNav[pid][date];
-      pending++;
-      fetch(SUPABASE_URL + "/rest/v1/daily_nav?on_conflict=product_id,nav_date", {
-        method: "POST", headers: {...SB_AUTH_HEADERS(), "Prefer": "resolution=merge-duplicates"},
-        body: JSON.stringify({product_id: pid, nav_date: date, nav: nav})
-      }).then(checkDone).catch(checkFail);
-    });
-  });
+  } catch(e) { console.warn('Supabase加载失败，用本地数据', e); toast('云端拉取失败，改动只存在本地，下次加载成功后会自动补写'); }
 }
 // 首次：如果Supabase为空，把本地数据上传
 async function initialUpload(){
@@ -550,6 +618,8 @@ async function initialUpload(){
 loadFromSupabase().then(()=>{ if(!sbReady) initialUpload(); });
 function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),1800); }
 async function forceRefresh(){
+  if(syncPending>0){ toast('等手上 '+syncPending+' 批写入完成...'); }
+  try { await flushSync(); } catch(e){}
   toast('正在从云端拉取...');
   await loadFromSupabase();
   renderAll();
