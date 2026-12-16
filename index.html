@@ -1284,11 +1284,14 @@ function addTrade(){
       if(!(eff>0) && nav>0) eff = amount/nav;   // 份额空则用 金额÷净值 反算
       if(!(eff>0)){ toast('卖出需份额'); return; }
       const avail = availableShares(th, date, editingTrade?editingTrade.tid:null);
-      if(eff > avail + 0.0001){
-        toast('赎回份额 '+fmt(eff,2)+' 超过该日可用持仓 '+fmt(avail,2)+'，已阻止保存');
+      const SHARE_TOL = 0.01;   // 页面只显示两位小数，舍入误差最多 0.005 份
+      if(avail<=0 || eff > avail + SHARE_TOL){
+        toast('最多可卖 '+fmt(avail,4)+' 份，你填了 '+fmt(eff,4)+' 份（多 '+fmt(Math.max(0,eff-avail),4)+' 份），已阻止保存');
         return;
       }
-      if(!(shares>0)) shares = eff;
+      // 在容差内视为全部卖出：按实际可用份额记账，避免留下负数份额
+      if(eff > avail) eff = avail;
+      shares = eff;
     }
   }
   const isUpdate = !!editingTrade;
