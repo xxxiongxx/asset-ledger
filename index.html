@@ -739,7 +739,8 @@ function availableShares(h, date, excludeTid){
   return Math.max(0, shares);
 }
 // 某产品在某日的当日盈亏（需要该产品有当日净值和前一交易日净值）
-// 口径修正：当日开始时的份额（不含当日买入）+ 当日赎回的「上一净值→赎回价」已实现差价
+// 口径：当日开始时的份额（不含当日买入）已按「上一净值→当日净值」算了全部涨跌（含当日赎回的份额），
+// 所以当日赎回只再补「赎回价 − 当日净值」的差价；赎回价=当日净值时为 0，不会重复计算
 function productDayPnl(h, date){
   const navMap = state.dailyNav[h.productId]||{};
   if(!navMap[date]) return 0;
@@ -755,7 +756,7 @@ function productDayPnl(h, date){
     if(td!==date) return;
     const sh = Number(t.shares)||0;
     const rn = Number(t.nav)||navMap[date];
-    if(sh>0) pnl += sh*(rn-prev);
+    if(sh>0) pnl += sh*(rn-navMap[date]);
   });
   return pnl;
 }
