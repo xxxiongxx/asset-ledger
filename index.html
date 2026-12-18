@@ -22,6 +22,14 @@ nav{display:flex;gap:4px;background:var(--card);border-radius:12px;padding:4px;m
 nav button{flex:1;min-width:64px;border:none;background:transparent;padding:9px 6px;border-radius:8px;
   cursor:pointer;font-size:13px;color:var(--text2);white-space:nowrap}
 nav button.active{background:var(--primary-light);color:var(--primary);font-weight:600}
+.subnav{display:flex;gap:4px;background:var(--card);border-radius:12px;padding:4px;margin-bottom:12px;overflow-x:auto}
+.subnav button{flex:1;min-width:80px;border:none;background:transparent;padding:8px 6px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--text2);white-space:nowrap}
+.subnav button.active{background:var(--primary-light);color:var(--primary);font-weight:600}
+.act-badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;margin-left:6px;font-weight:500}
+.act-buy{background:#e6fffb;color:#08979c}
+.act-sell{background:var(--up-bg);color:var(--up)}
+.act-hold{background:#f0f1f5;color:var(--text2)}
+.act-watch{background:#fff7e6;color:#d46b08}
 
 /* 概览顶部 */
 .total-card{background:linear-gradient(135deg,#6366f1,#818cf8);border-radius:16px;padding:20px;color:#fff;margin-bottom:12px}
@@ -195,78 +203,83 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
 
   <!-- 分析 -->
   <div id="view-analysis" class="hidden">
-    <div class="panel">
-      <div id="aTop"></div>
+    <div class="subnav" id="aTabs">
+      <button data-atab="check" class="active" onclick="showATab('check')">产品体检</button>
+      <button data-atab="redeem" onclick="showATab('redeem')">可赎回日历</button>
+      <button data-atab="plan" onclick="showATab('plan')">调仓预案</button>
+      <button data-atab="pro" onclick="showATab('pro')">高级工具</button>
     </div>
-    <div class="panel">
-      <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">调仓预案 <span id="aPlanAsOf" style="font-size:12px;color:var(--text2);font-weight:400">预案 · 非今日结论</span> <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAsOf"></span><button class="btn" onclick="togglePlanEdit(true)" style="font-size:11px;padding:2px 8px;margin-left:auto">编辑</button></h2>
-      <div id="aTodo"></div>
-      <div id="aPlanEdit" style="display:none;margin-top:12px;border-top:1px dashed var(--border);padding-top:12px">
-        <div style="font-size:12px;color:var(--text2);margin-bottom:6px;line-height:1.7">每条形如「#标题」开头一行，下一行起写内容，空行忽略。改完点保存，立即生效、同步 Supabase，<b>不需要重新发布</b>。</div>
-        <textarea id="planText" spellcheck="false" style="width:100%;height:280px;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.7;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);box-sizing:border-box"></textarea>
-        <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
-          <label style="font-size:12px;color:var(--text2)">设定日期 <input id="planAsOf" type="date" style="font-size:12px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"></label>
-          <button class="btn" onclick="savePlan()">保存</button>
-          <button class="btn" onclick="resetPlan()">恢复默认</button>
-          <button class="btn" onclick="togglePlanEdit(false)">取消</button>
-          <span id="planStat" style="font-size:12px;color:var(--text2)"></span>
-        </div>
+
+    <!-- 产品体检 -->
+    <div id="atab-check">
+      <div class="panel">
+        <div id="aTop"></div>
+        <div style="font-size:12px;color:var(--text2);margin-top:8px" id="aAsOf"></div>
+      </div>
+      <div class="panel">
+        <h2>自动预警 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAlertCnt"></span></h2>
+        <div id="aAlerts"></div>
+      </div>
+      <div class="panel">
+        <h2>逐只体检 <button class="btn sm ghost" onclick="renderAnalysis()">刷新</button></h2>
+        <div style="overflow-x:auto"><table class="data" id="aTable"></table></div>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">产品名后的「市值」= 90 个净值点出现过回撤，估值方法已被净值证实；「待核」= 一天没跌，可能是存款打底、混合估值或摊余成本，需查说明书「估值方法」章节。「建议」徽章由每日复盘自动同步，不用你手填。</p>
+      </div>
+      <div class="panel">
+        <h2>三桶 vs 目标 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aTargetSum"></span></h2>
+        <div id="aTargetBar"></div>
+        <div style="overflow-x:auto;margin-top:10px"><table class="data" id="aTarget"></table></div>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">三桶目标 10 / 70 / 20 由每日复盘自动维护，实际占比按当前持仓实时计算，偏差 ≥ 1 个百分点才动手。</p>
       </div>
     </div>
-    <div class="panel">
-      <h2>目标配置 vs 实际 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aTargetSum"></span></h2>
-      <div id="aTargetBar"></div>
-      <div style="overflow-x:auto;margin-top:10px"><table class="data" id="aTarget"></table></div>
-      <p style="font-size:12px;color:var(--text2);margin-top:10px">差额 = 目标权重 × 总市值 − 当前市值。红段为超配（该减），蓝段为低配（该补）。目标在「数据 → 组合配置」里维护。</p>
-    </div>
-    <div class="panel">
-      <h2>调仓模拟器
-        <button class="btn sm ghost" onclick="simAutoFill()">按目标权重自动填</button>
-        <button class="btn sm ghost" onclick="simClear()">清空</button></h2>
-      <div id="simResult"></div>
-      <div style="font-size:13px;font-weight:600;margin:14px 0 6px">① 卖出
-        <span style="font-weight:400;font-size:12px;color:var(--text2)">空档天数</span>
-        <input id="simGap" type="number" min="0" step="1" value="3" style="width:56px;font-size:12px;padding:2px 4px;border:1px solid var(--border);border-radius:5px" onchange="setSimGap(this.value)"></div>
-      <div style="overflow-x:auto"><table class="data" id="simSellTable"></table></div>
-      <div style="font-size:13px;font-weight:600;margin:14px 0 6px">② 买入 / 承接
-        <span style="font-weight:400;font-size:12px;color:var(--text2)">「剩余额度」填你实际能买到的上限，留空视为不限</span></div>
-      <div style="overflow-x:auto"><table class="data" id="simBuyTable"></table></div>
-      <p style="font-size:12px;color:var(--text2);margin-top:10px">年化按「近3月年化」估算，未投出去的现金按 1.08% 计。波动是各只 90 日波动的加权平均，<b>忽略相关性</b>，只能做相对比较，不能当组合真实波动看。空档成本 = 卖出金额 × 当前年化 × 空档天数 ÷ 365。</p>
-    </div>
-    <div class="panel">
-      <h2>逐只体检 <button class="btn sm ghost" onclick="renderAnalysis()">刷新</button></h2>
-      <div style="overflow-x:auto"><table class="data" id="aTable"></table></div>
-      <p style="font-size:12px;color:var(--text2);margin-top:10px">产品名后的「市值」= 90 个净值点出现过回撤，估值方法已被净值证实；「待核」= 一天没跌，可能是存款打底、混合估值或摊余成本，需查说明书「估值方法」章节。鼠标悬停看已查证依据。</p>
-    </div>
-    <div class="panel">
-      <h2>收益归因 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAttrAsOf"></span></h2>
-      <div id="aAttrSum"></div>
-      <div style="overflow-x:auto;margin-top:10px"><table class="data" id="aAttr"></table></div>
-      <div id="aAttrClosed" style="font-size:12px;color:var(--text2);margin-top:10px"></div>
-      <p style="font-size:12px;color:var(--text2);margin-top:10px">产品自身年化 = 该产品净值序列全区间（首个净值日 → 最新）的简单年化，代表「这只产品本身赚多少」，与你何时买入无关。择时差 = 你的实际持有年化 − 产品自身年化。选品贡献 = 权重 × 产品自身年化，择时贡献 = 权重 × 择时差，两者相加 = 你的实际年化。</p>
-    </div>
-    <div class="panel">
-      <details>
-        <summary style="cursor:pointer;font-size:14px;font-weight:600;padding:4px 0">承接池 <span style="font-weight:400;font-size:12px;color:var(--text2)" id="aPoolCnt"></span></summary>
-        <div id="aPool" style="margin-top:10px"></div>
-        <p style="font-size:12px;color:var(--text2);margin-top:10px">只列「可申购 / 额度紧张」。承接只能从这一栏里选，已停售的进不了池——否则方案写得再好也落不了地。</p>
-      </details>
-    </div>
-    <div class="panel">
-      <details>
-        <summary style="cursor:pointer;font-size:14px;font-weight:600;padding:4px 0">可赎回日历 <span style="font-weight:400;font-size:12px;color:var(--text2)" id="aCalCnt"></span></summary>
-        <div id="aCal" style="margin-top:10px"></div>
+
+    <!-- 可赎回日历 -->
+    <div id="atab-redeem" class="hidden">
+      <div class="panel">
+        <h2>可赎回日历 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aCalCnt"></span></h2>
+        <div id="aCal"></div>
         <p style="font-size:12px;color:var(--text2);margin-top:10px">到期日 = 买入确认日 + 最短持有期（自然日），仅作提醒，实际以渠道确认的开放日为准。</p>
-      </details>
+      </div>
     </div>
-    <div class="panel">
-      <details>
-        <summary style="cursor:pointer;font-size:14px;font-weight:600;padding:4px 0">自动预警 <span style="font-weight:400;font-size:12px;color:var(--text2)" id="aAlertCnt"></span></summary>
-        <div id="aAlerts" style="margin-top:10px"></div>
-      </details>
+
+    <!-- 调仓预案 -->
+    <div id="atab-plan" class="hidden">
+      <div class="panel">
+        <h2>调仓预案 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aPlanAsOf"></span></h2>
+        <div id="aTodo"></div>
+      </div>
+      <div class="panel">
+        <h2>可买候选（承接池） <span style="font-size:12px;color:var(--text2);font-weight:400" id="aPoolCnt"></span></h2>
+        <div id="aPool"></div>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">只列「可申购 / 额度紧张」，来自选品工具的「可进池」名单，按优先级排。已停售的进不了池。</p>
+      </div>
+    </div>
+
+    <!-- 高级工具 -->
+    <div id="atab-pro" class="hidden">
+      <div class="panel">
+        <h2>调仓模拟器
+          <button class="btn sm ghost" onclick="simAutoFill()">按目标权重自动填</button>
+          <button class="btn sm ghost" onclick="simClear()">清空</button></h2>
+        <div id="simResult"></div>
+        <div style="font-size:13px;font-weight:600;margin:14px 0 6px">① 卖出
+          <span style="font-weight:400;font-size:12px;color:var(--text2)">空档天数</span>
+          <input id="simGap" type="number" min="0" step="1" value="3" style="width:56px;font-size:12px;padding:2px 4px;border:1px solid var(--border);border-radius:5px" onchange="setSimGap(this.value)"></div>
+        <div style="overflow-x:auto"><table class="data" id="simSellTable"></table></div>
+        <div style="font-size:13px;font-weight:600;margin:14px 0 6px">② 买入 / 承接
+          <span style="font-weight:400;font-size:12px;color:var(--text2)">「剩余额度」填你实际能买到的上限，留空视为不限</span></div>
+        <div style="overflow-x:auto"><table class="data" id="simBuyTable"></table></div>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">年化按「近3月年化」估算，未投出去的现金按 1.08% 计。波动是各只 90 日波动的加权平均，<b>忽略相关性</b>，只能做相对比较，不能当组合真实波动看。空档成本 = 卖出金额 × 当前年化 × 空档天数 ÷ 365。</p>
+      </div>
+      <div class="panel">
+        <h2>收益归因 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aAttrAsOf"></span></h2>
+        <div id="aAttrSum"></div>
+        <div style="overflow-x:auto;margin-top:10px"><table class="data" id="aAttr"></table></div>
+        <div id="aAttrClosed" style="font-size:12px;color:var(--text2);margin-top:10px"></div>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">产品自身年化 = 该产品净值序列全区间（首个净值日 → 最新）的简单年化，代表「这只产品本身赚多少」，与你何时买入无关。择时差 = 你的实际持有年化 − 产品自身年化。选品贡献 = 权重 × 产品自身年化，择时贡献 = 权重 × 择时差，两者相加 = 你的实际年化。</p>
+      </div>
     </div>
   </div>
-
   <!-- 交易 -->
   <div id="view-trades" class="hidden">
     <div class="panel">
@@ -826,10 +839,14 @@ function showView(name){
   ['overview','holdings','analysis','trades','quick','data'].forEach(v=>document.getElementById('view-'+v).classList.toggle('hidden', v!==name));
   if(name==='overview') renderOverview();
   if(name==='holdings') renderHoldings();
-  if(name==='analysis') renderAnalysis();
+  if(name==='analysis'){ showATab('check'); renderAnalysis(); }
   if(name==='trades') renderTrades();
   if(name==='quick') renderQuick();
   if(name==='data'){ initNavDel(); renderRegCodeList(); renderProductAdmin(); renderConfig(); }
+}
+function showATab(name){
+  document.querySelectorAll('#aTabs button').forEach(b=>b.classList.toggle('active', b.dataset.atab===name));
+  ['check','redeem','plan','pro'].forEach(t=>document.getElementById('atab-'+t).classList.toggle('hidden', t!==name));
 }
 function fmt(n,d=2){ if(n==null||isNaN(n)) return '-'; return Number(n).toLocaleString('zh-CN',{minimumFractionDigits:d,maximumFractionDigits:d}); }
 function cls(n){ return n>=0?'up':'down'; }
@@ -1833,7 +1850,7 @@ function saveMeta(){
   fetch(SUPABASE_URL + "/rest/v1/ledger_meta?on_conflict=user_id", {
     method: "POST",
     headers: Object.assign({}, SB_AUTH_HEADERS(), {Prefer: "resolution=merge-duplicates,return=minimal"}),
-    body: JSON.stringify({data: {productMeta: state.productMeta||{}, pool: state.pool||[], plan: state.plan||null, pnl: state.pnl||null}, updated_at: state.metaUpdatedAt})
+    body: JSON.stringify({data: {productMeta: state.productMeta||{}, pool: state.pool||[], plan: state.plan||null, pnl: state.pnl||null, analysis: state.analysis||null}, updated_at: state.metaUpdatedAt})
   }).catch(()=>{ toast('参数同步失败，稍后自动重试'); });
 }
 async function loadMeta(){
@@ -1851,6 +1868,7 @@ async function loadMeta(){
         if(Array.isArray(d.pool)) state.pool = d.pool;
         if(d.plan && Array.isArray(d.plan.items) && d.plan.items.length) state.plan = d.plan;
         if(d.pnl && d.pnl.years) state.pnl = d.pnl; else saveMeta();
+        if(d.analysis) state.analysis = d.analysis;
         state.metaUpdatedAt = cloudAt;
         try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
       } else { saveMeta(); }
@@ -1939,8 +1957,9 @@ function targetRows(held){
     const m = metaOf(r.productId);
     const rate = r.a3!=null ? r.a3 : (r.annual!=null ? r.annual : null);
     const act = total>0 ? r.amount/total*100 : 0;
-    return {pid:r.productId, name:r.productName, amount:r.amount, act:act, target:m.target, cap:m.cap,
-      quota:m.quota, gap:m.target-act, gapY:(m.target-act)/100*total, rate:rate};
+    const tg = targetOf(r.productId);
+    return {pid:r.productId, name:r.productName, amount:r.amount, act:act, target:tg, cap:m.cap,
+      quota:m.quota, gap:tg-act, gapY:(tg-act)/100*total, rate:rate};
   });
   (state.pool||[]).forEach(p=>{
     if(list.some(x=>x.pid===p.pid)) return;
@@ -1954,59 +1973,72 @@ function targetRows(held){
 function renderTopLine(rows, total, wAnn){
   const el = document.getElementById('aTop');
   if(!el) return;
-  const tr = targetRows(rows).rows;
-  let tAnn = 0, sumT = 0;
-  tr.forEach(x=>{ if(x.target>0){ tAnn += x.target/100*(x.rate!=null?x.rate:0); sumT += x.target; } });
-  const gain = (tAnn - wAnn)/100*total;
+  const a = analysisOf();
+  let html = '';
+  if(a && a.buckets){
+    const order = [['cash','现金'],['pure','纯固收'],['plus','固收+']];
+    const parts = order.map(([k,label])=>{
+      const cfg = a.buckets[k] || {};
+      const actAmt = rows.filter(r=>bucketOf(r.productName,a)===k).reduce((s,r)=>s+r.amount,0);
+      const act = total>0 ? actAmt/total*100 : 0;
+      const tgt = Number(cfg.target!=null ? cfg.target : 0);
+      const gap = act - tgt;
+      const col = Math.abs(gap)<1 ? 'var(--text2)' : (gap>0?'var(--up)':'var(--primary)');
+      return label+' <b>'+act.toFixed(1)+'%</b><span style="color:var(--text2)">（目标 '+tgt.toFixed(0)+'%）</span><span style="color:'+col+'">'+(gap>=0?'+':'')+gap.toFixed(1)+'pp</span>';
+    });
+    html += '<div style="font-size:14px;line-height:1.9">三桶：'+parts.join('　')+'</div>';
+    if(a.summary) html += '<div style="font-size:13px;margin-top:6px">今日建议：<b>'+escAttr(a.summary)+'</b></div>';
+  } else {
+    html += '<div style="font-size:14px">成本加权年化 <b>'+aPct(wAnn)+'</b></div>';
+  }
   const cost = rows.reduce((s,r)=>s+(r.cost||0),0);
   const pnl = total - cost;
-  const cut = tr.filter(x=>x.gap < -1).sort((a,b)=>a.gap-b.gap)[0];
-  const adds = tr.filter(x=>x.gap > 1).sort((a,b)=>b.gap-a.gap).slice(0,2);
   const mvShare = total>0 ? rows.filter(r=>r.vtype==='市值法'||r.vtype==='近乎不回撤').reduce((s,r)=>s+r.amount,0)/total*100 : 0;
   const top = rows[0];
-  el.innerHTML = ''
-    + '<div style="font-size:15px;line-height:1.8">成本加权年化 <b>'+aPct(wAnn)+'</b> → 目标 <b>'+aPct(tAnn)+'</b>'
-    + '<span style="font-size:12px;color:var(--text2)">（按近3月年化估算 · 目标合计 '+sumT.toFixed(1)+'%）</span>'
-    + '　<span style="color:'+(gain>0?'var(--down)':'var(--up)')+'">一年多 '+(gain>0?'+':'')+'¥'+fmt(gain,0)+'</span></div>'
-    + (cut ? '<div style="font-size:13px;margin-top:8px">最该动的：<b>'+cut.name+'</b> 减 ¥'+fmt(Math.abs(cut.gapY),0)
-        + (adds.length ? '；可接 '+adds.map(a=>a.name+' +¥'+fmt(a.gapY,0)).join(' / ') : '')+'</div>' : '')
-    + '<div style="font-size:12px;color:var(--text2);margin-top:6px">市值 ¥'+fmt(total,0)+' · 浮盈 '+sign(pnl)+fmt(pnl)
+  html += '<div style="font-size:12px;color:var(--text2);margin-top:6px">市值 ¥'+fmt(total,0)+' · 浮盈 '+sign(pnl)+fmt(pnl)
     + ' · 波动资产 '+mvShare.toFixed(0)+'% · 最大单只 '+(top? top.w.toFixed(1)+'%（'+top.productName+'）':'-')+'</div>';
+  el.innerHTML = html;
 }
 
 function renderTargetBoard(rows, total){
   const el = document.getElementById('aTarget');
   const bar = document.getElementById('aTargetBar');
-  if(!el) return;
-  const tr = targetRows(rows).rows;
-  const sumT = tr.reduce((s,x)=>s+x.target,0);
   const sumEl = document.getElementById('aTargetSum');
-  if(sumEl){
-    const diff = sumT-100;
-    sumEl.textContent = '目标合计 '+sumT.toFixed(1)+'%'+(Math.abs(diff)>0.5 ? '（差 '+diff.toFixed(1)+'%）' : '（已平衡）');
-    sumEl.style.color = Math.abs(diff)>0.5 ? 'var(--up)' : 'var(--text2)';
+  if(sumEl) sumEl.textContent = '';
+  if(!el) return;
+  const a = analysisOf();
+  if(!a || !a.buckets){
+    if(bar) bar.innerHTML = '<div style="font-size:12px;color:var(--text2)">暂无自动分析，等我按每日复盘同步三桶目标后会自动显示。</div>';
+    el.innerHTML = '';
+    return;
   }
+  const order = [['cash','现金'],['pure','纯固收'],['plus','固收+']];
   if(bar){
-    const actSum = tr.reduce((s,x)=>s+x.act,0);
+    const actSum = rows.reduce((s,r)=>s+r.amount,0);
     let segs = '';
-    tr.forEach(x=>{
-      if(x.act<=0) return;
-      const color = x.gap<-0.5 ? 'var(--up)' : x.gap>0.5 ? 'var(--primary)' : '#b9bfca';
-      segs += '<div title="'+x.name+' '+x.act.toFixed(1)+'%" style="width:'+(x.act/Math.max(actSum,1)*100).toFixed(2)+'%;background:'+color+';height:14px"></div>';
+    order.forEach(([k,label])=>{
+      const cfg = a.buckets[k] || {};
+      const actAmt = rows.filter(r=>bucketOf(r.productName,a)===k).reduce((s,r)=>s+r.amount,0);
+      const act = actSum>0 ? actAmt/actSum*100 : 0;
+      const tgt = Number(cfg.target!=null ? cfg.target : 0);
+      const color = Math.abs(act-tgt)<1 ? '#b9bfca' : (act>tgt?'var(--up)':'var(--primary)');
+      segs += '<div title="'+label+' '+act.toFixed(1)+'%" style="width:'+(act/actSum*100).toFixed(2)+'%;background:'+color+';height:14px"></div>';
     });
     bar.innerHTML = '<div style="display:flex;border-radius:7px;overflow:hidden;background:#f1f3f7">'+segs+'</div>'
       + '<div style="font-size:12px;color:var(--text2);margin-top:6px"><span style="color:var(--up)">■ 超配（该减）</span>　<span style="color:var(--primary)">■ 低配（该补）</span>　<span style="color:#8a9099">■ 持平</span></div>';
   }
-  let html = '<thead><tr><th>产品</th><th>实际</th><th>目标</th><th>差额</th><th>备注</th></tr></thead><tbody>';
-  tr.forEach(x=>{
-    const note = Math.abs(x.gap)<0.5 ? '一致'
-      : ((x.gap>0 ? '该补 ¥'+fmt(x.gapY,0) : '该减 ¥'+fmt(Math.abs(x.gapY),0)) + (x.act>x.cap+0.05 ? ' · 超上限' : ''));
-    html += '<tr>'
-      + '<td>'+x.name+(x.amount<=0 ? ' <span style="font-size:11px;color:var(--text2)">未持仓</span>' : '')+'</td>'
-      + '<td style="text-align:right">'+x.act.toFixed(1)+'%</td>'
-      + '<td style="text-align:right">'+x.target.toFixed(1)+'%</td>'
-      + '<td style="text-align:right;color:'+(x.gap>0.5?'var(--primary)':x.gap<-0.5?'var(--up)':'var(--text2)')+'">'+(x.gap>0?'+':'')+x.gap.toFixed(1)+'pp</td>'
-      + '<td style="font-size:12px;color:var(--text2)">'+note+'</td></tr>';
+  let html = '<thead><tr><th>桶</th><th>实际</th><th>目标</th><th>差额</th></tr></thead><tbody>';
+  order.forEach(([k,label])=>{
+    const cfg = a.buckets[k] || {};
+    const actAmt = rows.filter(r=>bucketOf(r.productName,a)===k).reduce((s,r)=>s+r.amount,0);
+    const act = total>0 ? actAmt/total*100 : 0;
+    const tgt = Number(cfg.target!=null ? cfg.target : 0);
+    const gap = act-tgt;
+    const col = Math.abs(gap)<1 ? 'var(--text2)' : (gap>0?'var(--up)':'var(--primary)');
+    html += '<tr><td>'+label+'</td>'
+      + '<td style="text-align:right">'+act.toFixed(1)+'%</td>'
+      + '<td style="text-align:right">'+tgt.toFixed(0)+'%</td>'
+      + '<td style="text-align:right;color:'+col+'">'+(gap>=0?'+':'')+gap.toFixed(1)+'pp</td></tr>';
   });
   el.innerHTML = html + '</tbody>';
 }
@@ -2490,6 +2522,69 @@ function renderAttr(rows, total){
   }
 }
 
+function analysisOf(){ ensureMeta(); return state.analysis || null; }
+function actionOf(name){ const a = analysisOf(); return (a && a.actions && a.actions[name]) || null; }
+function bucketOf(name, a){ if(!a || !a.buckets) return null; for(const b in a.buckets){ if((a.buckets[b].names||[]).indexOf(name)>=0) return b; } return null; }
+function targetOf(pid){ const a = analysisOf(); if(a && a.targets && a.targets[pid]!=null) return Number(a.targets[pid]); return metaOf(pid).target; }
+function actBadgeCls(act){ const s = String(act||''); if(/加|买/.test(s)) return 'act-buy'; if(/减|卖|赎/.test(s)) return 'act-sell'; if(/观|等|看/.test(s)) return 'act-watch'; return 'act-hold'; }
+
+function renderAutoPlan(){
+  const a = analysisOf();
+  const head = document.getElementById('aPlanAsOf');
+  if(head) head.textContent = a ? ('分析截至 ' + (a.asOf||'-')) : '预案 · 无自动数据';
+  const elT = document.getElementById('aTodo');
+  if(!elT) return;
+  const items = (a && Array.isArray(a.plan)) ? a.plan : [];
+  if(!items.length){
+    const todos = planItems();
+    elT.innerHTML = todos.map((t,i)=>'<div style="display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">'
+      + '<div style="font-size:12px;color:var(--text2);min-width:16px">'+(i+1)+'</div>'
+      + '<div><div style="font-size:13px;font-weight:600">'+escAttr(t[0])+'</div>'
+      + '<div style="font-size:12px;color:var(--text2);margin-top:3px;line-height:1.6">'+escAttr(t[1])+'</div></div></div>').join('')
+      + '<div style="font-size:12px;color:var(--text2);padding-top:10px;line-height:1.6">暂无自动预案，先按上面的静态文案显示。每日复盘同步后会自动替换。</div>';
+    return;
+  }
+  const stColor = {active:'var(--primary)', done:'var(--down)', cancelled:'var(--text2)', expired:'var(--up)'};
+  const stLabel = {active:'进行中', done:'已执行', cancelled:'已取消', expired:'已到期'};
+  const html = items.map(p=>{
+    const st = p.status||'active';
+    const dueTxt = p.due ? ' · 到 ' + p.due : '';
+    return '<div style="padding:12px;background:#fafbfc;border-radius:8px;margin-bottom:8px">'
+      + '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">'
+      + '<span style="font-size:13px;font-weight:600">'+escAttr(p.title||'')+'</span>'
+      + '<span style="font-size:11px;color:'+(stColor[st]||'var(--text2)')+'">'+(stLabel[st]||st)+dueTxt+'</span></div>'
+      + (p.cond ? '<div style="font-size:12px;color:var(--text);margin-top:6px">'+escAttr(p.cond)+'</div>' : '')
+      + (p.action ? '<div style="font-size:12px;color:var(--text2);margin-top:4px">动作：'+escAttr(p.action)+'</div>' : '')
+      + '</div>';
+  }).join('');
+  elT.innerHTML = html + '<div style="font-size:12px;color:var(--text2);padding-top:8px;line-height:1.6">以上由每日复盘自动生成并同步，不用你维护；状态与到期日我每天更新。</div>';
+}
+
+function renderAutoPool(){
+  const a = analysisOf();
+  const items = (a && Array.isArray(a.pool) && a.pool.length) ? a.pool : null;
+  const el = document.getElementById('aPool');
+  if(!el) return;
+  if(!items){ renderQuotaPool(); return; }
+  const cnt = document.getElementById('aPoolCnt');
+  if(cnt) cnt.textContent = '可买候选 ' + items.length + ' 只';
+  const qc = {open:'var(--primary)', tight:'var(--up)', closed:'var(--text2)'};
+  const tc = {'固收+':'#7c3aed','纯固收':'#0ea5e9','现金':'#64748b'};
+  const note = (a && a.poolNote) ? '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">'+escAttr(a.poolNote)+'</div>' : '';
+  const html = note
+    + '<div style="overflow-x:auto"><table class="data"><thead><tr><th>优先级</th><th>产品</th><th>类型</th><th>额度</th><th>建议买入</th><th>说明</th></tr></thead><tbody>'
+    + items.map((p,i)=>'<tr>'
+      + '<td style="text-align:right">'+(i+1)+'</td>'
+      + '<td>'+escAttr(p.name||p.pid)+'</td>'
+      + '<td style="color:'+(tc[p.type]||'var(--text2)')+'">'+escAttr(p.type||'—')+'</td>'
+      + '<td style="color:'+(qc[p.quota]||'var(--text2)')+'">'+(QUOTA_LABEL[p.quota]||p.quota||'未确认')+'</td>'
+      + '<td style="text-align:right">'+escAttr(p.buy||'')+'</td>'
+      + '<td style="font-size:12px;color:var(--text2);text-align:left">'+escAttr(p.note||'')+'</td></tr>').join('')
+    + '</tbody></table></div>'
+    + '<div style="font-size:12px;color:var(--text2);margin-top:8px">额度与优先级来自选品工具当日「可进池」名单，每天自动刷新。</div>';
+  el.innerHTML = html;
+}
+
 function renderAnalysis(){
   const elTop = document.getElementById('aTop');
   if(!elTop) return;
@@ -2539,8 +2634,11 @@ function renderAnalysis(){
         + (A1.est ? '<div style="'+subStyle+'">'+r.span+' 天样本</div>' : '');
       const c3 = '<span style="color:'+(A3.est?'var(--text2)':aColor(A3.v))+'">'+aPct(A3.v)+'</span>'
         + (A3.est ? '<div style="'+subStyle+'">'+r.span+' 天样本</div>' : '');
+      const act = actionOf(r.productName);
+      const actBadge = act ? '<span class="act-badge '+actBadgeCls(act.act)+'">'+escAttr(act.act)+'</span>' : '';
+      const actTip = act && act.note ? act.note+' | ' : '';
       html += '<tr>'
-        + '<td title="'+(VALUATION_NOTES[r.productId]||'')+'">'+r.productName+tag+'<div style="font-size:11px;color:var(--text2)">'+r.agencyName+'</div></td>'
+        + '<td title="'+actTip+(VALUATION_NOTES[r.productId]||'')+'">'+r.productName+tag+actBadge+'<div style="font-size:11px;color:var(--text2)">'+r.agencyName+'</div></td>'
         + '<td style="text-align:right">'+fmt(r.amount)+'</td>'
         + '<td style="text-align:right">'+r.w.toFixed(1)+'%</td>'
         + '<td style="text-align:right">'+annCell+'</td>'
@@ -2579,23 +2677,10 @@ function renderAnalysis(){
     }
   }
 
-  // 调仓预案：只放「不会随时间过期的条件与动作」。金额/占比/收益率一律由上面的结论条与体检表实时给，
-  // 否则预案会与实时数据自相矛盾。每日是否动手的判断，走「导出 JSON + 固定会话日报检视」。
-  // 文案不再写在代码里：从 state.plan 读，页面内可编辑（见「编辑」按钮），改完不用重新发布。
-  const todos = planItems();
-  renderPlanStat();
-  const elT = document.getElementById('aTodo');
-  if(elT){
-    elT.innerHTML = todos.map((t,i)=>'<div style="display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">'
-      + '<div style="font-size:12px;color:var(--text2);min-width:16px">'+(i+1)+'</div>'
-      + '<div><div style="font-size:13px;font-weight:600">'+t[0]+'</div>'
-      + '<div style="font-size:12px;color:var(--text2);margin-top:3px;line-height:1.6">'+t[1]+'</div></div></div>').join('')
-      + '<div style="font-size:12px;color:var(--text2);padding-top:10px;line-height:1.6">以上是触发条件，不是今天的操作建议。今天该不该动手，以结论条、差额表、模拟器为准；逐日的判断走「导出 JSON + 会话日报检视」。</div>';
-  }
-
+  renderAutoPlan();
   renderTargetBoard(rows, total);
   renderAttr(rows, total);
-  renderQuotaPool();
+  renderAutoPool();
   renderRedeemCalendar();
   renderSim();
 }
