@@ -226,10 +226,10 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
         <p style="font-size:12px;color:var(--text2);margin-top:10px">产品名后的「市值」= 90 个净值点出现过回撤，估值方法已被净值证实；「待核」= 一天没跌，可能是存款打底、混合估值或摊余成本，需查说明书「估值方法」章节。「建议」徽章由每日复盘自动同步，不用你手填。</p>
       </div>
       <div class="panel">
-        <h2>目标 vs 实际 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aTargetSum"></span></h2>
+        <h2>三桶 vs 目标 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aTargetSum"></span></h2>
         <div id="aTargetBar"></div>
         <div style="overflow-x:auto;margin-top:10px"><table class="data" id="aTarget"></table></div>
-        <p style="font-size:12px;color:var(--text2);margin-top:10px">差额 = 目标权重 × 总市值 − 当前市值。目标权重由每日复盘自动写入，不用你手填。</p>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">三桶目标 10 / 70 / 20 由每日复盘自动维护，实际占比按当前持仓实时计算，偏差 ≥ 1 个百分点才动手。</p>
       </div>
     </div>
 
@@ -1973,59 +1973,72 @@ function targetRows(held){
 function renderTopLine(rows, total, wAnn){
   const el = document.getElementById('aTop');
   if(!el) return;
-  const tr = targetRows(rows).rows;
-  let tAnn = 0, sumT = 0;
-  tr.forEach(x=>{ if(x.target>0){ tAnn += x.target/100*(x.rate!=null?x.rate:0); sumT += x.target; } });
-  const gain = (tAnn - wAnn)/100*total;
+  const a = analysisOf();
+  let html = '';
+  if(a && a.buckets){
+    const order = [['cash','现金'],['pure','纯固收'],['plus','固收+']];
+    const parts = order.map(([k,label])=>{
+      const cfg = a.buckets[k] || {};
+      const actAmt = rows.filter(r=>bucketOf(r.productName,a)===k).reduce((s,r)=>s+r.amount,0);
+      const act = total>0 ? actAmt/total*100 : 0;
+      const tgt = Number(cfg.target!=null ? cfg.target : 0);
+      const gap = act - tgt;
+      const col = Math.abs(gap)<1 ? 'var(--text2)' : (gap>0?'var(--up)':'var(--primary)');
+      return label+' <b>'+act.toFixed(1)+'%</b><span style="color:var(--text2)">（目标 '+tgt.toFixed(0)+'%）</span><span style="color:'+col+'">'+(gap>=0?'+':'')+gap.toFixed(1)+'pp</span>';
+    });
+    html += '<div style="font-size:14px;line-height:1.9">三桶：'+parts.join('　')+'</div>';
+    if(a.summary) html += '<div style="font-size:13px;margin-top:6px">今日建议：<b>'+escAttr(a.summary)+'</b></div>';
+  } else {
+    html += '<div style="font-size:14px">成本加权年化 <b>'+aPct(wAnn)+'</b></div>';
+  }
   const cost = rows.reduce((s,r)=>s+(r.cost||0),0);
   const pnl = total - cost;
-  const cut = tr.filter(x=>x.gap < -1).sort((a,b)=>a.gap-b.gap)[0];
-  const adds = tr.filter(x=>x.gap > 1).sort((a,b)=>b.gap-a.gap).slice(0,2);
   const mvShare = total>0 ? rows.filter(r=>r.vtype==='市值法'||r.vtype==='近乎不回撤').reduce((s,r)=>s+r.amount,0)/total*100 : 0;
   const top = rows[0];
-  el.innerHTML = ''
-    + '<div style="font-size:15px;line-height:1.8">成本加权年化 <b>'+aPct(wAnn)+'</b> → 目标 <b>'+aPct(tAnn)+'</b>'
-    + '<span style="font-size:12px;color:var(--text2)">（按近3月年化估算 · 目标合计 '+sumT.toFixed(1)+'%）</span>'
-    + '　<span style="color:'+(gain>0?'var(--down)':'var(--up)')+'">一年多 '+(gain>0?'+':'')+'¥'+fmt(gain,0)+'</span></div>'
-    + (cut ? '<div style="font-size:13px;margin-top:8px">最该动的：<b>'+cut.name+'</b> 减 ¥'+fmt(Math.abs(cut.gapY),0)
-        + (adds.length ? '；可接 '+adds.map(a=>a.name+' +¥'+fmt(a.gapY,0)).join(' / ') : '')+'</div>' : '')
-    + '<div style="font-size:12px;color:var(--text2);margin-top:6px">市值 ¥'+fmt(total,0)+' · 浮盈 '+sign(pnl)+fmt(pnl)
+  html += '<div style="font-size:12px;color:var(--text2);margin-top:6px">市值 ¥'+fmt(total,0)+' · 浮盈 '+sign(pnl)+fmt(pnl)
     + ' · 波动资产 '+mvShare.toFixed(0)+'% · 最大单只 '+(top? top.w.toFixed(1)+'%（'+top.productName+'）':'-')+'</div>';
+  el.innerHTML = html;
 }
 
 function renderTargetBoard(rows, total){
   const el = document.getElementById('aTarget');
   const bar = document.getElementById('aTargetBar');
-  if(!el) return;
-  const tr = targetRows(rows).rows;
-  const sumT = tr.reduce((s,x)=>s+x.target,0);
   const sumEl = document.getElementById('aTargetSum');
-  if(sumEl){
-    const diff = sumT-100;
-    sumEl.textContent = '目标合计 '+sumT.toFixed(1)+'%'+(Math.abs(diff)>0.5 ? '（差 '+diff.toFixed(1)+'%）' : '（已平衡）');
-    sumEl.style.color = Math.abs(diff)>0.5 ? 'var(--up)' : 'var(--text2)';
+  if(sumEl) sumEl.textContent = '';
+  if(!el) return;
+  const a = analysisOf();
+  if(!a || !a.buckets){
+    if(bar) bar.innerHTML = '<div style="font-size:12px;color:var(--text2)">暂无自动分析，等我按每日复盘同步三桶目标后会自动显示。</div>';
+    el.innerHTML = '';
+    return;
   }
+  const order = [['cash','现金'],['pure','纯固收'],['plus','固收+']];
   if(bar){
-    const actSum = tr.reduce((s,x)=>s+x.act,0);
+    const actSum = rows.reduce((s,r)=>s+r.amount,0);
     let segs = '';
-    tr.forEach(x=>{
-      if(x.act<=0) return;
-      const color = x.gap<-0.5 ? 'var(--up)' : x.gap>0.5 ? 'var(--primary)' : '#b9bfca';
-      segs += '<div title="'+x.name+' '+x.act.toFixed(1)+'%" style="width:'+(x.act/Math.max(actSum,1)*100).toFixed(2)+'%;background:'+color+';height:14px"></div>';
+    order.forEach(([k,label])=>{
+      const cfg = a.buckets[k] || {};
+      const actAmt = rows.filter(r=>bucketOf(r.productName,a)===k).reduce((s,r)=>s+r.amount,0);
+      const act = actSum>0 ? actAmt/actSum*100 : 0;
+      const tgt = Number(cfg.target!=null ? cfg.target : 0);
+      const color = Math.abs(act-tgt)<1 ? '#b9bfca' : (act>tgt?'var(--up)':'var(--primary)');
+      segs += '<div title="'+label+' '+act.toFixed(1)+'%" style="width:'+(act/actSum*100).toFixed(2)+'%;background:'+color+';height:14px"></div>';
     });
     bar.innerHTML = '<div style="display:flex;border-radius:7px;overflow:hidden;background:#f1f3f7">'+segs+'</div>'
       + '<div style="font-size:12px;color:var(--text2);margin-top:6px"><span style="color:var(--up)">■ 超配（该减）</span>　<span style="color:var(--primary)">■ 低配（该补）</span>　<span style="color:#8a9099">■ 持平</span></div>';
   }
-  let html = '<thead><tr><th>产品</th><th>实际</th><th>目标</th><th>差额</th><th>备注</th></tr></thead><tbody>';
-  tr.forEach(x=>{
-    const note = Math.abs(x.gap)<0.5 ? '一致'
-      : ((x.gap>0 ? '该补 ¥'+fmt(x.gapY,0) : '该减 ¥'+fmt(Math.abs(x.gapY),0)) + (x.act>x.cap+0.05 ? ' · 超上限' : ''));
-    html += '<tr>'
-      + '<td>'+x.name+(x.amount<=0 ? ' <span style="font-size:11px;color:var(--text2)">未持仓</span>' : '')+'</td>'
-      + '<td style="text-align:right">'+x.act.toFixed(1)+'%</td>'
-      + '<td style="text-align:right">'+x.target.toFixed(1)+'%</td>'
-      + '<td style="text-align:right;color:'+(x.gap>0.5?'var(--primary)':x.gap<-0.5?'var(--up)':'var(--text2)')+'">'+(x.gap>0?'+':'')+x.gap.toFixed(1)+'pp</td>'
-      + '<td style="font-size:12px;color:var(--text2)">'+note+'</td></tr>';
+  let html = '<thead><tr><th>桶</th><th>实际</th><th>目标</th><th>差额</th></tr></thead><tbody>';
+  order.forEach(([k,label])=>{
+    const cfg = a.buckets[k] || {};
+    const actAmt = rows.filter(r=>bucketOf(r.productName,a)===k).reduce((s,r)=>s+r.amount,0);
+    const act = total>0 ? actAmt/total*100 : 0;
+    const tgt = Number(cfg.target!=null ? cfg.target : 0);
+    const gap = act-tgt;
+    const col = Math.abs(gap)<1 ? 'var(--text2)' : (gap>0?'var(--up)':'var(--primary)');
+    html += '<tr><td>'+label+'</td>'
+      + '<td style="text-align:right">'+act.toFixed(1)+'%</td>'
+      + '<td style="text-align:right">'+tgt.toFixed(0)+'%</td>'
+      + '<td style="text-align:right;color:'+col+'">'+(gap>=0?'+':'')+gap.toFixed(1)+'pp</td></tr>';
   });
   el.innerHTML = html + '</tbody>';
 }
@@ -2510,7 +2523,8 @@ function renderAttr(rows, total){
 }
 
 function analysisOf(){ ensureMeta(); return state.analysis || null; }
-function actionOf(pid){ const a = analysisOf(); return (a && a.actions && a.actions[pid]) || null; }
+function actionOf(name){ const a = analysisOf(); return (a && a.actions && a.actions[name]) || null; }
+function bucketOf(name, a){ if(!a || !a.buckets) return null; for(const b in a.buckets){ if((a.buckets[b].names||[]).indexOf(name)>=0) return b; } return null; }
 function targetOf(pid){ const a = analysisOf(); if(a && a.targets && a.targets[pid]!=null) return Number(a.targets[pid]); return metaOf(pid).target; }
 function actBadgeCls(act){ const s = String(act||''); if(/加|买/.test(s)) return 'act-buy'; if(/减|卖|赎/.test(s)) return 'act-sell'; if(/观|等|看/.test(s)) return 'act-watch'; return 'act-hold'; }
 
@@ -2616,7 +2630,7 @@ function renderAnalysis(){
         + (A1.est ? '<div style="'+subStyle+'">'+r.span+' 天样本</div>' : '');
       const c3 = '<span style="color:'+(A3.est?'var(--text2)':aColor(A3.v))+'">'+aPct(A3.v)+'</span>'
         + (A3.est ? '<div style="'+subStyle+'">'+r.span+' 天样本</div>' : '');
-      const act = actionOf(r.productId);
+      const act = actionOf(r.productName);
       const actBadge = act ? '<span class="act-badge '+actBadgeCls(act.act)+'">'+escAttr(act.act)+'</span>' : '';
       const actTip = act && act.note ? act.note+' | ' : '';
       html += '<tr>'
