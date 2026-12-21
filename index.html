@@ -120,6 +120,9 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
   .quick-label{grid-column:1/-1}
   .quick-row .qnav-input,.quick-row .qpnl-input,.quick-row .qmv-input{font-size:16px}
 }
+.pending-bar{padding:9px 12px;font-size:13px;cursor:pointer;border-radius:8px;margin-bottom:10px;line-height:1.5}
+.pending-bar.warn{background:#fff5e6;color:#8a5300;border:1px solid #ffd8a8}
+.pending-bar.miss{background:#fde8e8;color:#a11212;border:1px solid #f8b4b4}
 </style>
 </head>
 <body>
@@ -148,6 +151,8 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
     <button data-view="quick">快捷录入</button>
     <button data-view="data">数据</button>
   </nav>
+
+  <div id="pendingBar" class="pending-bar hidden" onclick="onPendingBarClick()"></div>
 
   <!-- 概览 -->
   <div id="view-overview">
@@ -285,7 +290,9 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
     <div class="panel">
       <h2>记一笔交易</h2>
       <div class="form-row"><label>产品</label>
-        <select id="tHolding" onchange="onProductChange()"></select>
+        <input type="text" id="tHoldingSearch" list="tHoldingList" placeholder="输入产品名搜索" autocomplete="off" oninput="onHoldingSearchInput()">
+        <datalist id="tHoldingList"></datalist>
+        <input type="hidden" id="tHolding">
       </div>
       <div id="newProductFields" class="hidden">
         <div class="form-row"><label>新产品名</label><input type="text" id="tNewName" placeholder="如：稳富纯债30天A"></div>
@@ -300,13 +307,27 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
         <div class="form-row"><label>产品代码</label><input type="text" id="tSalesCode" placeholder="如 CYQWFCZ30DA"></div>
       </div>
       <div class="form-row">
-        <label>类型</label><select id="tType"><option value="buy">买入</option><option value="redeem">卖出/赎回</option></select>
+        <label>类型</label><select id="tType" onchange="onTradeTypeChange()">
+          <option value="pending_buy">待确认买入</option>
+          <option value="buy">买入</option>
+          <option value="pending_redeem">待确认赎回</option>
+          <option value="redeem">赎回</option>
+        </select>
       </div>
-      <div class="form-row">
-        <label>净值日期</label><input type="date" id="tDate">
+      <div class="form-row" id="rowDate">
+        <label id="tDateLabel">买入日期</label><input type="date" id="tDate" onchange="onTradeDateChange()">
+      </div>
+      <div class="form-row" id="rowConfirmDate">
+        <label>预计确认日</label><input type="date" id="tConfirmDate">
+      </div>
+      <div class="form-row" id="rowAmount">
         <label>金额</label><input type="number" id="tAmount" step="0.01" onblur="autoCalcShares()">
       </div>
-      <div class="form-row">
+      <div class="form-row" id="rowPendShares">
+        <label>份额</label><input type="number" id="tPendShares" step="0.0001" placeholder="填写份额">
+        <button type="button" class="btn sm ghost" onclick="fillAllShares()">全部</button>
+      </div>
+      <div class="form-row" id="rowNavShares">
         <label>确认净值</label><input type="number" id="tNav" step="0.000001" placeholder="自动算" onblur="autoCalcShares()">
         <label>份额</label><input type="number" id="tShares" step="0.0001" placeholder="自动算" onblur="autoCalcShares()">
       </div>
@@ -317,7 +338,7 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
     </div>
     <div class="panel"><h2>全部交易</h2>
       <div style="overflow-x:auto"><table class="data" id="tradeTable">
-        <thead><tr><th>日期</th><th>产品</th><th>类型</th><th>金额</th><th>净值</th><th>份额</th><th></th></tr></thead>
+        <thead><tr><th>日期</th><th>确认日</th><th>产品</th><th>类型</th><th>金额</th><th>净值</th><th>份额</th><th></th></tr></thead>
         <tbody></tbody></table></div>
     </div>
   </div>
@@ -897,7 +918,7 @@ function renderOverview(){
 
   document.getElementById('oTotal').textContent = fmt(total);
   const pendingCount = state.holdings.reduce((s,h)=>s+(h.trades||[]).filter(t=>t.status==='pending').length,0);
-  document.getElementById('oTotalSub').textContent = holdings.length+' 只持仓' + (pendingCount>0 ? ' · 在途买入 '+pendingCount+' 笔' : '');
+  document.getElementById('oTotalSub').textContent = holdings.length+' 只持仓' + (pendingCount>0 ? ' · 在途 '+pendingCount+' 笔' : '');
   document.getElementById('oTodayPnl').textContent = sign(todayPnl)+fmt(todayPnl);
   document.getElementById('oTodayPnl').className = 'value '+cls(todayPnl);
   document.getElementById('oTodayDate').textContent = latestDate;
@@ -1203,9 +1224,11 @@ function renderHoldings(){
           <div style="margin-bottom:6px;color:var(--text2)">最新净值 ${h.latestNav?fmt(h.latestNav,6):'-'} · 持有 ${h.holdDays} 天 · 份额 ${fmt(h.shares,2)} · 成本 ${fmt(h.cost)}</div>
           <div style="font-weight:600;margin-bottom:4px">交易记录</div>
           <table class="data"><thead><tr><th>日期</th><th>类型</th><th>金额</th><th>净值</th><th>份额</th></tr></thead><tbody>
-          ${h.trades.filter(t=>t.status==='confirmed').sort((a,b)=>b.date.localeCompare(a.date)).map(t=>
-            `<tr><td>${t.date}</td><td>${t.type==='buy'?'买入':'赎回'}</td><td>${fmt(t.amount)}</td><td>${t.nav?fmt(t.nav,6):'-'}</td><td>${t.shares?fmt(t.shares,2):'-'}</td></tr>`
-          ).join('')}
+          ${h.trades.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(t=>{
+            const pend = t.status==='pending';
+            const color = pend ? '#b26a00' : (t.type==='buy' ? 'var(--up)' : 'var(--down)');
+            return `<tr><td>${t.date}</td><td style="color:${color}">${tradeTypeLabel(t)}</td><td>${t.amount?fmt(t.amount):'-'}</td><td>${t.nav?fmt(t.nav,6):'-'}</td><td>${t.shares?fmt(t.shares,2):'-'}</td></tr>`;
+          }).join('')}
           </tbody></table>
         </div>
       </div>`;
@@ -1237,19 +1260,148 @@ function openHoldingForm(){
   state.dailyNav[pid] = {}; save(); renderHoldings(); toast('已添加');
 }
 
+function tradeTypeLabel(t){
+  if(t.type==='buy') return t.status==='pending' ? '待确认买入' : '买入';
+  return t.status==='pending' ? '待确认赎回' : '赎回';
+}
+function rawTypeOf(t){
+  if(t.type==='buy') return t.status==='pending' ? 'pending_buy' : 'buy';
+  return t.status==='pending' ? 'pending_redeem' : 'redeem';
+}
+function applyConfirm(h,t,nav){
+  t.nav = nav;
+  if(t.type==='buy'){
+    const amt = Number(t.amount)||0;
+    t.shares = Math.round(amt/nav*1000000)/1000000;
+  } else {
+    const sh = Number(t.shares)||0;
+    t.amount = Math.round(sh*nav*100)/100;
+  }
+  t.status = 'confirmed';
+  if(!t.confirmDate) t.confirmDate = fmtLocalDate(new Date());
+}
+function autoConfirmTrades(notify){
+  const today = fmtLocalDate(new Date());
+  let done = 0;
+  state.holdings.forEach(h=>(h.trades||[]).forEach(t=>{
+    if(t.status!=='pending') return;
+    if(t.confirmDate && t.confirmDate>today) return;
+    const nav = (state.dailyNav[h.productId]||{})[t.date];
+    if(!(nav>0)) return;
+    applyConfirm(h,t,nav); done++;
+  }));
+  if(done){ save(); if(notify) toast('已自动确认 '+done+' 笔交易'); }
+  return done;
+}
+function confirmTradeById(hid,tid){
+  const h=state.holdings.find(x=>x.id===hid); if(!h) return;
+  const t=h.trades.find(x=>x.tradeId===tid); if(!t||t.status!=='pending') return;
+  const nav=(state.dailyNav[h.productId]||{})[t.date];
+  if(!(nav>0)){ toast('缺 '+t.date+' 的净值，先录净值'); return; }
+  applyConfirm(h,t,nav);
+  save(); renderAll(); toast('已确认：'+h.productName);
+}
+function renderPendingBar(){
+  const el=document.getElementById('pendingBar');
+  if(!el) return;
+  const today=fmtLocalDate(new Date());
+  const missing=[], future=[];
+  state.holdings.forEach(h=>(h.trades||[]).forEach(t=>{
+    if(t.status!=='pending') return;
+    const nav=(state.dailyNav[h.productId]||{})[t.date];
+    if(t.confirmDate && t.confirmDate>today){ future.push({h,t}); return; }
+    if(!(nav>0)) missing.push({h,t});
+  }));
+  el.className='pending-bar';
+  if(missing.length){
+    el.classList.add('miss');
+    const desc = missing.map(({h,t})=>`${h.productName} ${t.date} 净值未录（应确认 ${t.confirmDate||'-'}）`).join('；');
+    el.textContent='⚠ '+missing.length+' 笔待确认但缺净值：'+desc+' —— 点此去补录';
+    el.classList.remove('hidden');
+  } else if(future.length){
+    el.classList.add('warn');
+    const desc = future.map(({h,t})=>{
+      const what = t.type==='buy' ? ('待确认买入 ¥'+fmt(t.amount)) : ('待确认赎回 '+fmt(t.shares,2)+' 份');
+      return h.productName+' '+what+'，预计 '+t.confirmDate+' 确认';
+    }).join('；');
+    el.textContent='⏳ 在途 '+future.length+' 笔：'+desc+' —— 点此查看';
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden'); el.textContent='';
+  }
+}
+function jumpToNavEntry(pid, date){
+  showView('quick');
+  document.getElementById('qDate').value = date;
+  const inp = document.querySelector('.qnav-input[data-pid="'+pid+'"]');
+  if(inp){ inp.focus(); inp.style.borderColor='#e08a00'; inp.style.boxShadow='0 0 0 2px #ffd8a8'; }
+}
+function onPendingBarClick(){
+  const today = fmtLocalDate(new Date());
+  let miss = null;
+  state.holdings.forEach(h=>(h.trades||[]).forEach(t=>{
+    if(miss || t.status!=='pending') return;
+    const nav=(state.dailyNav[h.productId]||{})[t.date];
+    if(t.confirmDate && t.confirmDate>today) return;
+    if(!(nav>0)) miss={h,t};
+  }));
+  if(miss) jumpToNavEntry(miss.h.productId, miss.t.date);
+  else showView('trades');
+}
 function renderTrades(){
-  let opts = state.holdings.map(h=>`<option value="${h.id}">${h.productName}</option>`).join('');
-  opts += `<option value="__new">➕ 新增产品…</option>`;
-  document.getElementById('tHolding').innerHTML = opts;
-  onProductChange();
+  document.getElementById('tHoldingList').innerHTML =
+    '<option value="➕ 新增产品…"></option>' +
+    state.holdings.map(h=>`<option value="${h.productName}"></option>`).join('');
+  onHoldingSearchInput();
+  onTradeTypeChange();
   const rows = [];
-  state.holdings.forEach(h=>h.trades.forEach(t=>rows.push({...t, hid:h.id})));
+  state.holdings.forEach(h=>h.trades.forEach(t=>rows.push({...t, hid:h.id, pname:h.productName})));
   rows.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-  document.querySelector('#tradeTable tbody').innerHTML = rows.map(t=>
-    `<tr><td>${t.date||'-'}</td><td>${state.holdings.find(h=>h.id===t.hid).productName}</td><td>${t.type==='buy'?'<span class="up">买入</span>':'<span class="down">卖出</span>'}</td><td>${fmt(t.amount)}</td><td>${t.nav?fmt(t.nav,6):'-'}</td><td>${t.shares?fmt(t.shares,2):'-'}</td><td><button class="btn sm ghost" onclick="editTrade('${t.hid}','${t.tradeId}')">修改</button> <button class="btn sm ghost" onclick="deleteTrade('${t.hid}','${t.tradeId}')">删除</button></td></tr>`
-  ).join('');
+  document.querySelector('#tradeTable tbody').innerHTML = rows.map(t=>{
+    const pend = t.status==='pending';
+    const color = pend ? '#b26a00' : (t.type==='buy' ? 'var(--up)' : 'var(--down)');
+    return `<tr><td>${t.date||'-'}</td><td>${t.confirmDate||'-'}</td><td>${t.pname}</td>`
+      +`<td style="color:${color}">${tradeTypeLabel(t)}</td><td>${t.amount?fmt(t.amount):'-'}</td><td>${t.nav?fmt(t.nav,6):'-'}</td><td>${t.shares?fmt(t.shares,2):'-'}</td>`
+      +`<td>${pend?`<button class="btn sm ghost" onclick="confirmTradeById('${t.hid}','${t.tradeId}')">确认</button> `:''}<button class="btn sm ghost" onclick="editTrade('${t.hid}','${t.tradeId}')">修改</button> <button class="btn sm ghost" onclick="deleteTrade('${t.hid}','${t.tradeId}')">删除</button></td></tr>`;
+  }).join('');
+  renderPendingBar();
 }
 let editingTrade = null;
+function onTradeTypeChange(){
+  const raw=document.getElementById('tType').value;
+  const pendBuy = raw==='pending_buy', pendRedeem = raw==='pending_redeem';
+  const isPending = pendBuy || pendRedeem;
+  document.getElementById('rowConfirmDate').classList.toggle('hidden', !isPending);
+  document.getElementById('rowPendShares').classList.toggle('hidden', !pendRedeem);
+  document.getElementById('rowAmount').classList.toggle('hidden', pendRedeem);
+  document.getElementById('rowNavShares').classList.toggle('hidden', isPending);
+  document.getElementById('tDateLabel').textContent = isPending ? (pendBuy?'买入日期':'卖出日期') : '净值日期';
+  if(isPending) onTradeDateChange();
+}
+function onTradeDateChange(){
+  const raw=document.getElementById('tType').value;
+  if(raw!=='pending_buy' && raw!=='pending_redeem') return;
+  const d=document.getElementById('tDate').value;
+  if(d) document.getElementById('tConfirmDate').value = aNextWorkday(aAddDays(d,1));
+}
+function fillAllShares(){
+  const sel=document.getElementById('tHolding').value;
+  if(sel==='__new'){toast('先选已有产品');return;}
+  const h=state.holdings.find(x=>x.id===sel); if(!h) return;
+  const date=document.getElementById('tDate').value||fmtLocalDate(new Date());
+  let avail=availableShares(h,date,editingTrade?editingTrade.tid:null);
+  (h.trades||[]).forEach(t=>{ if(t.status==='pending'&&t.type==='redeem'&&(!editingTrade||t.tradeId!==editingTrade.tid)) avail-=Number(t.shares)||0; });
+  avail=Math.max(0,avail);
+  if(avail<=0){toast('当前无可赎回份额');return;}
+  document.getElementById('tPendShares').value=avail;
+}
+function onHoldingSearchInput(){
+  const txt = (document.getElementById('tHoldingSearch').value||'').trim();
+  const hid = document.getElementById('tHolding');
+  if(txt==='➕ 新增产品…' || txt==='__new'){ hid.value='__new'; }
+  else { const h = state.holdings.find(x=>x.productName===txt); hid.value = h ? h.id : ''; }
+  onProductChange();
+}
 function onProductChange(){
   const v = document.getElementById('tHolding').value;
   document.getElementById('newProductFields').classList.toggle('hidden', v!=='__new');
@@ -1260,9 +1412,15 @@ function editTrade(hid, tid){
   if(!t) return;
   editingTrade = {hid, tid};
   document.getElementById('tHolding').value = hid;
+  document.getElementById('tHoldingSearch').value = h.productName||'';
   onProductChange();
-  document.getElementById('tType').value = t.type;
+  document.getElementById('tType').value = rawTypeOf(t);
   document.getElementById('tDate').value = t.date||'';
+  onTradeTypeChange();
+  if(t.status==='pending'){
+    document.getElementById('tConfirmDate').value = t.confirmDate||'';
+    if(t.type==='redeem') document.getElementById('tPendShares').value = t.shares||'';
+  }
   document.getElementById('tAmount').value = t.amount||'';
   document.getElementById('tNav').value = t.nav||'';
   document.getElementById('tShares').value = t.shares||'';
@@ -1287,38 +1445,73 @@ function autoCalcShares(){
   }
 }
 function addTrade(){
-  const type = document.getElementById('tType').value;
+  const raw = document.getElementById('tType').value;
+  const pendBuy = raw==='pending_buy', pendRedeem = raw==='pending_redeem';
+  const isPending = pendBuy || pendRedeem;
+  const type = (raw==='redeem'||raw==='pending_redeem') ? 'redeem' : 'buy';
   const date = document.getElementById('tDate').value;
-  const amount = parseFloat(document.getElementById('tAmount').value)||0;
-  const nav = parseFloat(document.getElementById('tNav').value);
-  let shares = parseFloat(document.getElementById('tShares').value);
-  if(!date||!amount){toast('填日期和金额');return;}
-  // 赎回：份额不得超过该日可用持仓，否则成本会被算成 0，后续年化全错
-  const selHb = document.getElementById('tHolding').value;
-  if(type==='redeem' && selHb!=='__new'){
-    const th = state.holdings.find(x=>x.id===selHb);
-    if(th){
-      let eff = shares;
-      if(!(eff>0) && nav>0) eff = amount/nav;   // 份额空则用 金额÷净值 反算
-      if(!(eff>0)){ toast('卖出需份额'); return; }
-      const avail = availableShares(th, date, editingTrade?editingTrade.tid:null);
-      const SHARE_TOL = 0.01;   // 页面只显示两位小数，舍入误差最多 0.005 份
-      if(avail<=0 || eff > avail + SHARE_TOL){
-        toast('最多可卖 '+fmt(avail,4)+' 份，你填了 '+fmt(eff,4)+' 份（多 '+fmt(Math.max(0,eff-avail),4)+' 份），已阻止保存');
-        return;
+  if(!date){toast('填日期');return;}
+  const sel = document.getElementById('tHolding').value;
+  if(!sel){ toast('请从下拉列表中选择产品'); return; }
+  let amount, nav, shares, confirmDate;
+  if(isPending){
+    confirmDate = document.getElementById('tConfirmDate').value;
+    if(!confirmDate){toast('填预计确认日');return;}
+    if(pendBuy){
+      amount = parseFloat(document.getElementById('tAmount').value)||0;
+      if(!(amount>0)){toast('填金额');return;}
+      nav = null; shares = null;
+    } else {
+      shares = parseFloat(document.getElementById('tPendShares').value);
+      if(!(shares>0)){toast('填份额');return;}
+      if(sel==='__new'){toast('卖出需选已有产品');return;}
+      const th = state.holdings.find(x=>x.id===sel);
+      if(th){
+        const avail = availableShares(th, date, editingTrade?editingTrade.tid:null);
+        let pendOther = 0;
+        (th.trades||[]).forEach(t=>{ if(t.status==='pending'&&t.type==='redeem'&&(!editingTrade||t.tradeId!==editingTrade.tid)) pendOther += Number(t.shares)||0; });
+        if(shares > avail - pendOther + 0.01){
+          toast('可卖 '+fmt(Math.max(0,avail-pendOther),4)+' 份（已扣在途赎回），你填了 '+fmt(shares,4)+' 份，已阻止保存');
+          return;
+        }
       }
-      // 在容差内视为全部卖出：按实际可用份额记账，避免留下负数份额
-      if(eff > avail) eff = avail;
-      shares = eff;
+      amount = null; nav = null;
+    }
+  } else {
+    confirmDate = date;
+    amount = parseFloat(document.getElementById('tAmount').value)||0;
+    nav = parseFloat(document.getElementById('tNav').value);
+    shares = parseFloat(document.getElementById('tShares').value);
+    if(!(amount>0)){toast('填金额');return;}
+    // 赎回：份额不得超过该日可用持仓，否则成本会被算成 0，后续年化全错
+    if(type==='redeem' && sel!=='__new'){
+      const th = state.holdings.find(x=>x.id===sel);
+      if(th){
+        let eff = shares;
+        if(!(eff>0) && nav>0) eff = amount/nav;   // 份额空则用 金额÷净值 反算
+        if(!(eff>0)){ toast('卖出需份额'); return; }
+        const avail = availableShares(th, date, editingTrade?editingTrade.tid:null);
+        const SHARE_TOL = 0.01;   // 页面只显示两位小数，舍入误差最多 0.005 份
+        if(avail<=0 || eff > avail + SHARE_TOL){
+          toast('最多可卖 '+fmt(avail,4)+' 份，你填了 '+fmt(eff,4)+' 份（多 '+fmt(Math.max(0,eff-avail),4)+' 份），已阻止保存');
+          return;
+        }
+        // 在容差内视为全部卖出：按实际可用份额记账，避免留下负数份额
+        if(eff > avail) eff = avail;
+        shares = eff;
+      }
     }
   }
   const isUpdate = !!editingTrade;
   let h;
-  const sel = document.getElementById('tHolding').value;
   if(isUpdate && sel!=='__new'){
     h = state.holdings.find(x=>x.id===sel);
     const t = h.trades.find(x=>x.tradeId===editingTrade.tid);
-    if(t){ t.type=type; t.date=date; t.amount=amount; t.nav=nav||null; t.shares=shares||null; t.confirmDate=date; }
+    if(t){
+      t.type=type; t.date=date; t.amount=amount; t.nav=nav||null; t.shares=shares||null;
+      t.status = isPending ? 'pending' : 'confirmed';
+      t.confirmDate = isPending ? confirmDate : (t.confirmDate || date);
+    }
   } else if(sel==='__new'){
     const name = document.getElementById('tNewName').value.trim();
     const agency = document.getElementById('tAgency').value.trim();
@@ -1332,19 +1525,23 @@ function addTrade(){
     h = state.holdings.find(x=>x.id===sel);
   }
   if(!isUpdate){
-    if(type==='buy'&&!shares){ if(nav>0) shares=amount/nav; else {toast('买入需净值或份额');return;} }
-    if(type==='redeem'&&!shares){toast('卖出需份额');return;}
-    h.trades.push({tradeId:'t'+Date.now(),type,date,amount,nav:nav||null,shares:shares||null,status:'confirmed',confirmDate:date});
+    if(!isPending){
+      if(type==='buy'&&!shares){ if(nav>0) shares=amount/nav; else {toast('买入需净值或份额');return;} }
+      if(type==='redeem'&&!shares){toast('卖出需份额');return;}
+    }
+    h.trades.push({tradeId:'t'+Date.now(),type,date,amount,nav:nav||null,shares:shares||null,status:isPending?'pending':'confirmed',confirmDate});
   }
-  // 买入净值写入 dailyNav
-  if(type==='buy' && nav>0){
+  // 已确认的买入净值才写入 dailyNav
+  if(!isPending && type==='buy' && nav>0){
     if(!state.dailyNav[h.productId]) state.dailyNav[h.productId]={};
     state.dailyNav[h.productId][date] = nav;
   }
-  save(); renderTrades(); renderOverview(); toast(isUpdate?'已更新并同步':'已保存并同步');
+  const autoDone = autoConfirmTrades(false);
+  save(); renderAll();
+  toast((isUpdate?'已更新并同步':'已保存并同步') + (autoDone?('，自动确认 '+autoDone+' 笔'):''));
   editingTrade = null;
   document.getElementById('submitTradeBtn').textContent = '保存交易';
-  ['tAmount','tNav','tShares','tNewName','tSalesCode'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  ['tAmount','tNav','tShares','tPendShares','tNewName','tSalesCode'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   onProductChange();
 }
 
@@ -1354,13 +1551,14 @@ function renderQuick(){
   do { d.setDate(d.getDate()-1); } while(d.getDay()===0 || d.getDay()===6);
   document.getElementById('qDate').value = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
   const today = fmtLocalDate(new Date());
-  const holdings = state.holdings.filter(h=>positionAt(h,today).shares>0.01);
+  const holdings = state.holdings.filter(h=>positionAt(h,today).shares>0.01 || (h.trades||[]).some(t=>t.status==='pending'));
   let html = '';
   holdings.forEach(h=>{
     const ln = latestNav(h.productId);
     const pos = positionAt(h, today);
+    const pendCnt = (h.trades||[]).filter(t=>t.status==='pending').length;
     html += `<div class="quick-row">
-      <div class="quick-label">${h.productName}<br><span style="font-size:11px;color:var(--text2)">${h.regCode||'-'} · ${h.salesCode||'-'} · ${fmt(pos.shares,2)}份</span></div>
+      <div class="quick-label">${h.productName}<br><span style="font-size:11px;color:var(--text2)">${h.regCode||'-'} · ${h.salesCode||'-'} · ${fmt(pos.shares,2)}份${pendCnt?' · 在途'+pendCnt+'笔':''}</span></div>
       <input type="number" step="0.000001" placeholder="净值（最新 ${ln?fmt(ln.nav,6):'-'}）" data-pid="${h.productId}" class="qnav-input">
       <input type="number" step="0.01" placeholder="当日收益" data-pid="${h.productId}" class="qpnl-input">
       <input type="number" step="0.01" placeholder="持仓市值" data-pid="${h.productId}" class="qmv-input">
@@ -1381,9 +1579,9 @@ function saveQuick(){
     if(!h) return;
     const pos = positionAt(h, date);
     const shares = pos.shares;
-    if(shares<=0.01) return;
+    const hasPos = shares>0.01;
     let nav = parseFloat(navInp.value);
-    if(!isFinite(nav)||nav<=0){
+    if(hasPos && (!isFinite(nav)||nav<=0)){
       // 用当日收益反算
       const pnl = parseFloat(pnlInp.value);
       if(isFinite(pnl) && pnl!==0){
@@ -1394,7 +1592,7 @@ function saveQuick(){
         }
       }
     }
-    if(!isFinite(nav)||nav<=0){
+    if(hasPos && (!isFinite(nav)||nav<=0)){
       // 用持仓市值反算
       const mv = parseFloat(mvInp.value);
       if(isFinite(mv)&&mv>0){
@@ -1406,8 +1604,11 @@ function saveQuick(){
       state.dailyNav[pid][date] = Math.round(nav*1000000)/1000000; n++;
     }
   });
-  save(); toast('已保存 '+n+' 条净值并同步');
-  document.querySelectorAll('.qnav-input').forEach(i=>i.value='');
+  const autoDone = autoConfirmTrades(false);
+  save();
+  toast('已保存 '+n+' 条净值并同步' + (autoDone?('，自动确认 '+autoDone+' 笔'):''));
+  renderAll();
+  document.getElementById('qDate').value = date;
 }
 function importNav(){
   const text = document.getElementById('navInput').value.trim();
@@ -1420,7 +1621,9 @@ function importNav(){
     if(!state.dailyNav[pid]) state.dailyNav[pid]={};
     state.dailyNav[pid][date]=nav; ok++;
   });
-  save(); toast('导入 '+ok+' 条'); document.getElementById('navInput').value='';
+  const autoDone = autoConfirmTrades(false);
+  save(); toast('导入 '+ok+' 条' + (autoDone?('，自动确认 '+autoDone+' 笔'):'')); document.getElementById('navInput').value='';
+  renderAll();
 }
 function queryNav(){
   const pid = document.getElementById('navDelPid').value;
@@ -1443,7 +1646,8 @@ function saveNavEdit(pid, date){
   const v = parseFloat(document.getElementById('navEdit_'+date).value);
   if(!v||v<=0){toast('净值无效');return;}
   state.dailyNav[pid][date] = v;
-  save(); toast('已保存'); queryNav();
+  const autoDone = autoConfirmTrades(false);
+  save(); toast('已保存' + (autoDone?('，自动确认 '+autoDone+' 笔'):'')); queryNav(); renderAll();
 }
 function delNavOne(pid, date){
   if(!confirm('删除 '+date+' 的净值？')) return;
@@ -2874,8 +3078,9 @@ function clearCalib(){
 // init
 document.getElementById('todayLabel').textContent = new Date().toLocaleDateString('zh-CN');
 document.getElementById('tDate').value = fmtLocalDate(new Date());
-function renderAll(){ ensureMeta(); renderOverview(); renderHoldings(); renderTrades(); renderQuick(); renderAnalysis(); renderConfig(); initNavDel(); renderRegCodeList(); renderProductAdmin(); }
+function renderAll(){ ensureMeta(); autoConfirmTrades(false); renderOverview(); renderHoldings(); renderTrades(); renderQuick(); renderAnalysis(); renderConfig(); initNavDel(); renderRegCodeList(); renderProductAdmin(); }
 document.querySelectorAll('#nav button').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));
+onTradeTypeChange();
 renderOverview();
 </script>
 <!-- 收益校准弹窗 -->
