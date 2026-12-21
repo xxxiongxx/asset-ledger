@@ -290,7 +290,9 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
     <div class="panel">
       <h2>记一笔交易</h2>
       <div class="form-row"><label>产品</label>
-        <select id="tHolding" onchange="onProductChange()"></select>
+        <input type="text" id="tHoldingSearch" list="tHoldingList" placeholder="输入产品名搜索" autocomplete="off" oninput="onHoldingSearchInput()">
+        <datalist id="tHoldingList"></datalist>
+        <input type="hidden" id="tHolding">
       </div>
       <div id="newProductFields" class="hidden">
         <div class="form-row"><label>新产品名</label><input type="text" id="tNewName" placeholder="如：稳富纯债30天A"></div>
@@ -1347,10 +1349,10 @@ function onPendingBarClick(){
   else showView('trades');
 }
 function renderTrades(){
-  let opts = state.holdings.map(h=>`<option value="${h.id}">${h.productName}</option>`).join('');
-  opts += `<option value="__new">➕ 新增产品…</option>`;
-  document.getElementById('tHolding').innerHTML = opts;
-  onProductChange();
+  document.getElementById('tHoldingList').innerHTML =
+    '<option value="➕ 新增产品…"></option>' +
+    state.holdings.map(h=>`<option value="${h.productName}"></option>`).join('');
+  onHoldingSearchInput();
   onTradeTypeChange();
   const rows = [];
   state.holdings.forEach(h=>h.trades.forEach(t=>rows.push({...t, hid:h.id, pname:h.productName})));
@@ -1393,6 +1395,13 @@ function fillAllShares(){
   if(avail<=0){toast('当前无可赎回份额');return;}
   document.getElementById('tPendShares').value=avail;
 }
+function onHoldingSearchInput(){
+  const txt = (document.getElementById('tHoldingSearch').value||'').trim();
+  const hid = document.getElementById('tHolding');
+  if(txt==='➕ 新增产品…' || txt==='__new'){ hid.value='__new'; }
+  else { const h = state.holdings.find(x=>x.productName===txt); hid.value = h ? h.id : ''; }
+  onProductChange();
+}
 function onProductChange(){
   const v = document.getElementById('tHolding').value;
   document.getElementById('newProductFields').classList.toggle('hidden', v!=='__new');
@@ -1403,6 +1412,7 @@ function editTrade(hid, tid){
   if(!t) return;
   editingTrade = {hid, tid};
   document.getElementById('tHolding').value = hid;
+  document.getElementById('tHoldingSearch').value = h.productName||'';
   onProductChange();
   document.getElementById('tType').value = rawTypeOf(t);
   document.getElementById('tDate').value = t.date||'';
@@ -1442,6 +1452,7 @@ function addTrade(){
   const date = document.getElementById('tDate').value;
   if(!date){toast('填日期');return;}
   const sel = document.getElementById('tHolding').value;
+  if(!sel){ toast('请从下拉列表中选择产品'); return; }
   let amount, nav, shares, confirmDate;
   if(isPending){
     confirmDate = document.getElementById('tConfirmDate').value;
