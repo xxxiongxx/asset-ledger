@@ -243,7 +243,7 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
       <div class="panel">
         <h2>可赎回日历 <span style="font-size:12px;color:var(--text2);font-weight:400" id="aCalCnt"></span></h2>
         <div id="aCal"></div>
-        <p style="font-size:12px;color:var(--text2);margin-top:10px">到期日 = 买入确认日 + 最短持有期（自然日），仅作提醒，实际以渠道确认的开放日为准。</p>
+        <p style="font-size:12px;color:var(--text2);margin-top:10px">到期日 = 买入日 + 最短持有期（自然日，不是从确认日算；已过到期日的归「随时可赎」），仅作提醒，实际以渠道确认的开放日为准。</p>
       </div>
     </div>
 
@@ -1973,11 +1973,11 @@ function nameOfPid(pid){
 }
 function guessHoldDays(name){
   const n = name||'';
-  if(/80天/.test(n)) return 80;
-  if(/30天/.test(n)) return 30;
-  if(/14天/.test(n)) return 14;
-  if(/7天/.test(n)) return 7;
-  if(/1月|一个月/.test(n)) return 30;
+  const md = n.match(/(\d+)\s*天/);
+  if(md) return parseInt(md[1],10);
+  if(/半年/.test(n)) return 180;
+  if(/一年|1年|12个月/.test(n)) return 365;
+  if(/1个?月|一个月/.test(n)) return 30;
   if(/日开/.test(n)) return 0;
   return 0;
 }
@@ -2301,14 +2301,32 @@ function renderRedeemCalendar(){
   const raw = [];
   hs.forEach(h=>{
     const m = metaOf(h.productId);
-    const hold = m.holdDays||0;
+    let hold = m.holdDays||0;
+    if(!hold) hold = guessHoldDays(h.productName); // 元数据里是 0 时，再按产品名兜底识别天数
     // 名称含「滚动」= 滚动持有类：不是过了首次持有期就随时可赎，而是每个运作期到期日才能赎，过期自动进下一期
     const rolling = /滚动/.test(h.productName||'') && hold>0;
-    (h.trades||[]).filter(t=>t.type==='buy' && t.status==='confirmed' && (t.shares||0)>0).forEach(t=>{
-      const d0 = t.confirmDate || t.date;
-      if(!d0) return;
-      raw.push({pid:h.productId, name:h.productName, buy:d0, holdDays:hold, rolling:rolling,
-        due:aAddDays(d0, hold), amount:t.amount||0, rounds:1});
+    const ln = latestNav(h.productId);
+    const navP = ln ? ln.nav : 0;
+    // 最早可赎回日 = 买入日（下单日，不是确认日）+ 最短持有期（自然日），以 App 持仓页「最早可赎回日期」为准
+    // 每笔买入按先进先出扣掉已确认赎回的份额，剩下的份额才参与日历
+    const lots = (h.trades||[]).filter(t=>t.status==='confirmed')
+      .sort((a,b)=>((a.date||a.confirmDate||'').localeCompare(b.date||b.confirmDate||'')));
+    const buyLots = [];
+    lots.forEach(t=>{
+      const sh = Number(t.shares)||0;
+      if(t.type==='buy'){ if(sh>0) buyLots.push({date:t.date||t.confirmDate, shares:sh}); return; }
+      if(t.type!=='redeem' || !(sh>0)) return;
+      let left = sh;
+      while(left>1e-9 && buyLots.length){
+        const take = Math.min(buyLots[0].shares, left);
+        buyLots[0].shares -= take; left -= take;
+        if(buyLots[0].shares<=1e-6) buyLots.shift();
+      }
+    });
+    buyLots.forEach(b=>{
+      if(!b.date || b.shares<=0.01) return;
+      raw.push({pid:h.productId, name:h.productName, buy:b.date, holdDays:hold, rolling:rolling,
+        due:aAddDays(b.date, hold), amount:b.shares*navP, shares:b.shares, rounds:1});
     });
   });
   // 到期日先顺延到工作日；滚动持有类再按整数倍周期往后滚，直到最近一个「今天或以后」的窗口
@@ -2333,15 +2351,14 @@ function renderRedeemCalendar(){
       byPid[x.pid].amount += x.amount; byPid[x.pid].n++;
       if(x.due > byPid[x.pid].due) byPid[x.pid].due = x.due;
     });
-    const heldAmt = {};
-    hs.forEach(h=>{ heldAmt[h.productId] = h.amount; });
+    const pastTotal = Object.keys(byPid).reduce((s,pid)=>s+byPid[pid].amount,0);
     html += '<div style="margin-bottom:12px">'
-      + '<div style="font-size:13px;font-weight:600;margin-bottom:6px">已过持有期 · 随时可赎 <span style="font-weight:400;font-size:12px;color:var(--text2)">'+Object.keys(byPid).length+' 只</span></div>';
+      + '<div style="font-size:13px;font-weight:600;margin-bottom:6px">已过持有期 · 随时可赎 <span style="font-weight:400;font-size:12px;color:var(--text2)">'+Object.keys(byPid).length+' 只 · 合计市值 ¥'+fmt(pastTotal,0)+'</span></div>';
     Object.keys(byPid).forEach(pid=>{
       const x = byPid[pid];
       html += '<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border);gap:8px">'
         + '<span>'+x.name+'</span>'
-        + '<span style="font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--down)">可赎 · 市值 ¥'+fmt(heldAmt[pid]||x.amount,0)+'</span>'
+        + '<span style="font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--down)">可赎 · 市值 ¥'+fmt(x.amount,0)+'</span>'
         + '</div>';
     });
     html += '</div>';
