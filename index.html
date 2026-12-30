@@ -324,12 +324,13 @@ textarea{width:100%;min-height:80px;padding:10px;border:1px solid var(--border);
         <label>金额</label><input type="number" id="tAmount" step="0.01" onblur="autoCalcShares()">
       </div>
       <div class="form-row" id="rowPendShares">
-        <label>份额</label><input type="number" id="tPendShares" step="0.0001" placeholder="填写份额">
-        <button type="button" class="btn sm ghost" onclick="fillAllShares()">全部</button>
+        <label>份额</label><input type="number" id="tPendShares" step="0.000001" placeholder="填写份额">
+        <button type="button" class="btn sm ghost" onclick="fillAllShares()">全部卖出</button>
       </div>
       <div class="form-row" id="rowNavShares">
         <label>确认净值</label><input type="number" id="tNav" step="0.000001" placeholder="自动算" onblur="autoCalcShares()">
-        <label>份额</label><input type="number" id="tShares" step="0.0001" placeholder="自动算" onblur="autoCalcShares()">
+        <label>份额</label><input type="number" id="tShares" step="0.000001" placeholder="自动算" onblur="autoCalcShares()">
+        <button type="button" class="btn sm ghost" onclick="fillAllShares()">全部卖出</button>
       </div>
       <div style="display:flex;gap:8px">
         <button class="btn" id="submitTradeBtn" onclick="addTrade()">保存交易</button>
@@ -1393,7 +1394,10 @@ function fillAllShares(){
   (h.trades||[]).forEach(t=>{ if(t.status==='pending'&&t.type==='redeem'&&(!editingTrade||t.tradeId!==editingTrade.tid)) avail-=Number(t.shares)||0; });
   avail=Math.max(0,avail);
   if(avail<=0){toast('当前无可赎回份额');return;}
-  document.getElementById('tPendShares').value=avail;
+  avail=Math.round(avail*1e6)/1e6;   // 避免浮点尾差
+  const raw=document.getElementById('tType').value;
+  const target = raw==='pending_redeem' ? 'tPendShares' : 'tShares';
+  document.getElementById(target).value=avail;
 }
 function onHoldingSearchInput(){
   const txt = (document.getElementById('tHoldingSearch').value||'').trim();
